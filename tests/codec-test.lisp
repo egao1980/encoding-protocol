@@ -74,6 +74,88 @@
   (ok (signals (decode (format nil "Zm 9v") :encoding :base64 :strict t)
                'encoding-decode-error)))
 
+;;; Strict mode: the final group must hold whole octets and exactly the
+;;; padding that completes it (#17). Rejections cross-checked against
+;;; Python's binascii.a2b_base64 (strict_mode=True), b32decode, b16decode.
+
+(deftest-parametrize strict-rejects-impossible-final-groups
+    ((encoding pad input)
+     ;; padding-only groups
+     (:base64 t "====")
+     (:base64 t "Zm9v====")
+     (:base32 t "========")
+     ;; digit counts that cannot end on an octet boundary
+     (:base64 t "Z===")
+     (:base64 t "Zm9vZ===")
+     (:base64 nil "Z")
+     (:base64 nil "Zm9vZ")
+     (:base64url t "_===")
+     (:base64url nil "_")
+     (:base32 t "M=======")
+     (:base32 t "MZX=====")
+     (:base32 t "MZXW6Y==")
+     (:base32 nil "M")
+     (:base32 nil "MZX")
+     (:base32 nil "MZXW6Y")
+     (:base32hex t "C=======")
+     (:base32hex nil "C")
+     (:base16 t "6")
+     (:base16 t "666")
+     (:base16 nil "6")
+     (:base16 nil "0")
+     ;; ... also when the dangling bits happen to be zero
+     (:base64 t "A===")
+     (:base64 nil "A")
+     (:base64 nil "Zm9vA")
+     (:base32 t "AAA=====")
+     (:base32 nil "A")
+     (:base32 nil "AAAAAA")
+     ;; wrong amount of padding for the digits present
+     (:base64 t "Zg=")
+     (:base64 t "Zg===")
+     (:base64 t "Zm8==")
+     (:base32 t "MY=====")
+     (:base32 t "MY=======")
+     (:base32 t "MZXW6YTB========")
+     (:base16 t "66==")
+     ;; unpadded mode takes no padding
+     (:base64 nil "Zg==")
+     (:base32 nil "MY======"))
+  (ok (signals (decode input :encoding encoding :pad pad :strict t)
+               'encoding-decode-error)
+      (format nil "~S ~S pad ~S" encoding input pad)))
+
+(deftest-parametrize strict-accepts-legal-final-groups
+    ((encoding pad input plain)
+     (:base64 t "" "")
+     (:base64 t "Zg==" "f")
+     (:base64 t "Zm8=" "fo")
+     (:base64 t "Zm9v" "foo")
+     (:base64 nil "" "")
+     (:base64 nil "Zg" "f")
+     (:base64 nil "Zm8" "fo")
+     (:base64 nil "Zm9vYg" "foob")
+     (:base64url nil "Zm8" "fo")
+     (:base32 t "MY======" "f")
+     (:base32 t "MZXQ====" "fo")
+     (:base32 t "MZXW6===" "foo")
+     (:base32 t "MZXW6YQ=" "foob")
+     (:base32 t "MZXW6YTB" "fooba")
+     (:base32 nil "MY" "f")
+     (:base32 nil "MZXQ" "fo")
+     (:base32 nil "MZXW6" "foo")
+     (:base32 nil "MZXW6YQ" "foob")
+     (:base32hex nil "CPNMUOG" "foob")
+     (:base16 t "666F" "fo")
+     (:base16 nil "666F" "fo"))
+  (ok (equalp (utf8 plain) (decode input :encoding encoding :pad pad :strict t))))
+
+(deftest non-strict-final-groups-unchanged
+  "Lenient decoding still drops a dangling digit and stray padding."
+  (ok (equalp (utf8 "") (decode "====" :encoding :base64)))
+  (ok (equalp (utf8 "foo") (decode "Zm9vZ" :encoding :base64)))
+  (ok (equalp (utf8 "f") (decode "Zg=" :encoding :base64))))
+
 (deftest string-input-utf8
   (ok (string= "Zm9v" (encode "foo" :encoding :base64)))
   (ok (equalp (utf8 "foo") (decode (encode "Zm9v" :encoding :ascii)

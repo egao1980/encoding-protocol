@@ -152,6 +152,15 @@
                      (list (read *query-io*)))
       value)))
 
+(defun %legal-final-digit-count-p (digits bits)
+  "True when DIGITS trailing BITS-bit digits encode a whole number of octets
+   (RFC 4648 §4-§8): zero, or exactly the digits that K >= 1 octets need."
+  (declare (type (integer 0) digits) (type (integer 1 8) bits))
+  (or (zerop digits)
+      (let ((octets (floor (* digits bits) 8)))
+        (and (plusp octets)
+             (= digits (ceiling (* octets 8) bits))))))
+
 (defun %decode-string (string spec &key (pad t) strict)
   (let* ((bits (rfc4648-spec-bits spec))
          (table (rfc4648-spec-table spec))
@@ -196,13 +205,23 @@
     (when strict
       (when (and (plusp have) (plusp (logand acc (1- (ash 1 have)))))
         (error 'encoding-decode-error :message "non-zero leftover bits"))
-      (cond
-        (pad
-         (let ((total (+ digit-count pad-count)))
-           (unless (zerop (mod total group))
-             (error 'encoding-decode-error
-                    :message (format nil "length ~D is not a multiple of ~D"
-                                     total group)))))
-        ((plusp pad-count)
-         (error 'encoding-decode-error :message "unexpected pad character"))))
+      (let ((final (mod digit-count group)))
+        (unless (%legal-final-digit-count-p final bits)
+          (error 'encoding-decode-error
+                 :message (format nil "~A: ~D trailing digit~:P cannot encode whole octets"
+                                  (rfc4648-spec-name spec) final)))
+        (cond
+          (pad
+           (let ((total (+ digit-count pad-count))
+                 (want (mod (- group final) group)))
+             (unless (zerop (mod total group))
+               (error 'encoding-decode-error
+                      :message (format nil "length ~D is not a multiple of ~D"
+                                       total group)))
+             (unless (= pad-count want)
+               (error 'encoding-decode-error
+                      :message (format nil "~D pad character~:P after ~D final digit~:P, expected ~D"
+                                       pad-count final want)))))
+          ((plusp pad-count)
+           (error 'encoding-decode-error :message "unexpected pad character")))))
     (coerce out '(vector (unsigned-byte 8)))))
