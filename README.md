@@ -33,6 +33,19 @@ Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.c
 
 `:pad t` (default) is RFC-canonical. Decode ignores `SP` / `HT` / `CR` / `LF` unless `:strict t`. Invalid alphabet characters signal `encoding-decode-error` with `continue` (skip) and `use-value` (alphabet index).
 
+## Base16 (0.9.0)
+
+`encode` / `decode` with `:encoding :base16` (or `:hex`) take a typed fast path: about 57 ns for 32 octets on SBCL 2.6 (was 1.2 µs), 1 ms per MiB. `encode-base16` and `decode-base16` add `:start` / `:end`, and lower-case output:
+
+```lisp
+(encode-base16 #(171 205) :case :lower)          ; "abcd", as Python's bytes.hex()
+(encode-base16 octets :start 4 :end 8)           ; 8 hex digits for octets 4-7
+(decode-base16 "ABcd")                           ; #(171 205)
+(decode-base16 "abc" :strict t)                  ; encoding-decode-error: odd digit count
+```
+
+Decoding takes either case. Whitespace, odd length and bad characters behave as in `decode`. Timings on SBCL, CCL, ECL and ABCL: `bench/base16.lisp`.
+
 ## Percent-encoding and strict UTF-8
 
 RFC 3986 §2.1 over UTF-8 octets. The unreserved set is ASCII `A-Z a-z 0-9 - . _ ~`; every other octet becomes upper-case `%XX`.
