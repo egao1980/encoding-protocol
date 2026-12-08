@@ -40,6 +40,62 @@
            #:*auto-load-charsets*
            #:load-charsets
            #:load-charset-system
-           #:find-encoding))
+           #:find-encoding
+
+           ;; Prefixed integers and the HPACK Huffman code (core system)
+           #:encoding-truncated-input
+           #:encoding-truncated-input-position
+           #:encode-prefix-integer
+           #:decode-prefix-integer
+           #:hpack-huffman-encode
+           #:hpack-huffman-decode
+           #:hpack-huffman-encoded-length
+
+           ;; Header compression conditions
+           #:field-compression-error
+           #:field-compression-error-code
+           #:hpack-decode-error
+           #:qpack-decompression-failed
+           #:qpack-encoder-stream-error
+           #:qpack-decoder-stream-error
+
+           ;; encoding-protocol/hpack (RFC 7541)
+           #:field-entry-size
+           #:hpack-backend
+           #:make-hpack-backend
+           #:hpack-backend-max-table-size
+           #:hpack-backend-huffman
+           #:hpack-backend-max-string-length
+           #:hpack-backend-table-size
+           #:hpack-backend-entries
+           #:hpack-change-table-size
+           #:hpack-encode-fields
+           #:hpack-decode-fields
+
+           ;; encoding-protocol/qpack (RFC 9204)
+           #:qpack-encoder
+           #:make-qpack-encoder
+           #:qpack-encoder-apply-settings
+           #:qpack-encoder-set-capacity
+           #:qpack-encoder-table-capacity
+           #:qpack-encoder-max-table-capacity
+           #:qpack-encoder-blocked-streams
+           #:qpack-encoder-known-received-count
+           #:qpack-encoder-huffman
+           #:qpack-encoder-entries
+           #:qpack-encode-field-section
+           #:qpack-encoder-take-instructions
+           #:qpack-encoder-receive
+           #:qpack-decoder
+           #:make-qpack-decoder
+           #:qpack-decoder-max-table-capacity
+           #:qpack-decoder-blocked-streams
+           #:qpack-decoder-max-string-length
+           #:qpack-decoder-insert-count
+           #:qpack-decoder-entries
+           #:qpack-decoder-receive
+           #:qpack-decode-field-section
+           #:qpack-decoder-cancel-stream
+           #:qpack-decoder-take-instructions))
 
 (in-package #:encoding-protocol)

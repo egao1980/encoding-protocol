@@ -35,6 +35,7 @@
                  (:base16 "base16" "hex" "hexadecimal")
                  (:quoted-printable "quoted-printable" "qp")
                  (:rle "rle" "run-length")
+                 (:hpack-huffman "hpack-huffman")
                  ;; IANA charset names and common aliases (Python codecs) → Babel.
                  (:utf-8 "utf-8" "utf8" "u8" "cp65001")
                  (:ascii "us-ascii" "ascii" "ansi_x3.4-1968" "iso646-us" "us"
@@ -231,11 +232,13 @@
        *encoding*)))
 
 (defun %encoding-family (encoding)
-  "Transfer encodings are RFC 4648 / QP / RLE. Everything else is a Babel charset."
+  "Transfer encodings are RFC 4648 / QP / RLE / HPACK Huffman. Everything else is
+   a Babel charset."
   (case encoding
     ((:base64 :base64url :base32 :base32hex :base16) :rfc4648)
     (:quoted-printable :quoted-printable)
     (:rle :rle)
+    (:hpack-huffman :hpack-huffman)
     (t :text)))
 
 (defun %effective-pad (pad pad-p)
@@ -340,14 +343,17 @@
                 (:quoted-printable
                  (%encode-quoted-printable octets
                                            :columns (if columns-p columns 76)))
-                (:rle (%encode-rle octets)))))
+                (:rle (%encode-rle octets))
+                (:hpack-huffman
+                 (coerce (hpack-huffman-encode octets) '(simple-array (unsigned-byte 8) (*)))))))
     (%emit out stream)))
 
 (defgeneric encode (value &key encoding pad columns stream)
   (:documentation
    "Encode VALUE.
     :text family (:utf-8 default, plus any Babel charset): string → octets.
-    RFC 4648 / QP: octets (or string via UTF-8) → text. RLE → octets."))
+    RFC 4648 / QP: octets (or string via UTF-8) → text. RLE and :HPACK-HUFFMAN
+    (RFC 7541 Appendix B): octets (or string via UTF-8) → octets."))
 
 (defmethod encode (value &key (encoding nil) (pad t pad-p)
                            (columns nil columns-p) stream)
@@ -391,14 +397,17 @@
     (:quoted-printable
      (%decode-quoted-printable (%as-ascii-string source)))
     (:rle
-     (%decode-rle (%as-octets source)))))
+     (%decode-rle (%as-octets source)))
+    (:hpack-huffman
+     (coerce (hpack-huffman-decode (%as-octets source))
+             '(simple-array (unsigned-byte 8) (*))))))
 
 (defgeneric decode (source &key encoding pad strict)
   (:documentation
    "Decode SOURCE.
     :text family (:utf-8 default): octets → string (string source is identity).
     :UTF-8 with :STRICT T uses DECODE-UTF-8-STRICT (no overlong forms or surrogates).
-    RFC 4648 / QP / RLE: text → octets."))
+    RFC 4648 / QP / RLE / :HPACK-HUFFMAN: → octets."))
 
 (defmethod decode (source &key (encoding nil) (pad t pad-p) (strict nil strict-p))
   (let ((enc (%resolved-encoding encoding)))
