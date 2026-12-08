@@ -48,6 +48,32 @@ RFC 3986 §2.1 over UTF-8 octets. The unreserved set is ASCII `A-Z a-z 0-9 - . _
 
 A malformed escape, a non-ASCII input character or invalid UTF-8 signals `encoding-decode-error`.
 
+## Lenient and incremental UTF-8 (0.8.0)
+
+For process output, terminals and other byte streams that may hold bad bytes or arrive in chunks. Each maximal subpart of an ill-formed sequence becomes one U+FFFD, as the WHATWG Encoding Standard and Python's `errors="replace"` do. Nothing signals.
+
+```lisp
+(decode-utf-8-lenient #(97 #xE0 #x80 98))      ; "a\uFFFD\uFFFDb"
+(decode-utf-8-lenient octets :replacement nil)  ; drop bad bytes (errors="ignore")
+
+;; A stream in chunks: a character cut by a chunk boundary completes in the next one.
+(let ((d (make-utf-8-decoder)))
+  (utf-8-decoder-feed d #(97 #xE2 #x82))        ; "a"
+  (utf-8-decoder-feed d #(#xAC))                ; "€"
+  (utf-8-decoder-finish d))                     ; "" (or "\uFFFD" for an open sequence)
+
+;; Stateless: the caller keeps the cut tail.
+(decode-utf-8-chunk #(97 #xE2 #x82))            ; "a", 1  (bytes 1..3 go to the next chunk)
+(decode-utf-8-chunk #(97 #xE2 #x82) :final t)   ; "a\uFFFD", 3
+
+;; Byte at a time (terminal parsers): a code point, NIL while a sequence is
+;; open, or #xFFFD; REPROCESS true means step the same byte again.
+(utf-8-decoder-byte d byte)                     ; => code, reprocess
+(utf-8-decoder-flush d)                         ; end of input: #xFFFD or NIL
+```
+
+`utf-8-sequence-length` (length of the well-formed sequence at an index, or 0) and `utf-8-incomplete-tail-length` (bytes at the end a chunk cuts short) are the building blocks. Tests check every answer against Python (`tools/gen-utf8-fixtures.py`) and every chunk cut.
+
 ## Charsets
 
 `:encoding` takes a keyword or a MIME / IANA charset name. Matching ignores case and punctuation (`"Shift_JIS"`, `"shift-jis"` and `:sjis` are one name), and `normalize-encoding` returns the Babel encoding:

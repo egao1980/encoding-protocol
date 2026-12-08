@@ -31,6 +31,19 @@
            #:percent-decode
            #:percent-decode-octets
            #:decode-utf-8-strict
+           #:decode-utf-8-lenient
+           #:decode-utf-8-chunk
+           #:utf-8-sequence-length
+           #:utf-8-incomplete-tail-length
+           #:utf-8-decoder
+           #:utf-8-decoder-p
+           #:make-utf-8-decoder
+           #:utf-8-decoder-feed
+           #:utf-8-decoder-finish
+           #:utf-8-decoder-byte
+           #:utf-8-decoder-flush
+           #:utf-8-decoder-pending
+           #:utf-8-decoder-reset
 
            #:rfc4648-serdes-backend
            #:make-rfc4648-serdes-backend
