@@ -9,6 +9,10 @@
 ;;; seen, and the range the next one must fall in, so a sequence cut by a
 ;;; chunk boundary resumes in the next chunk without copying bytes.
 
+(defconstant +replacement-character+ (code-char #xFFFD)
+  "U+FFFD REPLACEMENT CHARACTER. Built with CODE-CHAR: not every Lisp reads
+   the name #\\REPLACEMENT_CHARACTER (ABCL does not, #23).")
+
 (deftype %simple-octets () '(simple-array (unsigned-byte 8) (*)))
 
 (defstruct (utf-8-decoder (:constructor %make-utf-8-decoder (replacement))
@@ -19,9 +23,9 @@
   (seen 0 :type (integer 0 3))
   (lower #x80 :type (unsigned-byte 8))
   (upper #xBF :type (unsigned-byte 8))
-  (replacement #\REPLACEMENT_CHARACTER :type (or null character)))
+  (replacement +replacement-character+ :type (or null character)))
 
-(defun make-utf-8-decoder (&key (replacement #\REPLACEMENT_CHARACTER))
+(defun make-utf-8-decoder (&key (replacement +replacement-character+))
   "A fresh incremental UTF-8 decoder. REPLACEMENT (a character, U+FFFD by
    default) stands for each maximal subpart of an ill-formed sequence; NIL
    drops them (Python's errors=\"ignore\").
@@ -168,7 +172,7 @@
         (string replacement)
         "")))
 
-(defun decode-utf-8-lenient (octets &key (start 0) end (replacement #\REPLACEMENT_CHARACTER))
+(defun decode-utf-8-lenient (octets &key (start 0) end (replacement +replacement-character+))
   "OCTETS [START, END) decoded as UTF-8. Each maximal subpart of an
    ill-formed sequence (invalid byte, overlong form, surrogate, beyond
    U+10FFFF, cut short by END) becomes REPLACEMENT, as WHATWG and Python's
@@ -177,7 +181,7 @@
   (let ((decoder (make-utf-8-decoder :replacement replacement)))
     (utf-8-decoder-feed decoder octets :start start :end end :final t)))
 
-(defun decode-utf-8-chunk (octets &key (start 0) end final (replacement #\REPLACEMENT_CHARACTER))
+(defun decode-utf-8-chunk (octets &key (start 0) end final (replacement +replacement-character+))
   "One chunk of a UTF-8 stream, decoded as DECODE-UTF-8-LENIENT does.
    → (values string consumed-end). Unless FINAL, bytes from CONSUMED-END to
    END begin a character the chunk cuts short (see
