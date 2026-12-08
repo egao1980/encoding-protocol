@@ -1,6 +1,6 @@
 (defsystem "encoding-protocol"
-  :version "0.6.2"
-  :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent)"
+  :version "0.7.0"
+  :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman)"
   :author "egao1980"
   :license "MIT"
   :depends-on ("babel" "alexandria" "bordeaux-threads")
@@ -12,6 +12,9 @@
                (:file "rle")
                (:file "quoted-printable")
                (:file "percent")
+               (:file "prefix-integer")
+               (:file "hpack-tables")
+               (:file "hpack-huffman")
                (:file "protocol")
                (:file "charset-loading")
                (:file "charset-engine")
@@ -62,6 +65,21 @@
   :depends-on ("encoding-protocol/iso-2022-jp" "encoding-protocol/big5"
                "encoding-protocol/euc-kr" "encoding-protocol/gb18030"))
 
+(defsystem "encoding-protocol/hpack"
+  :description "RFC 7541 HPACK header block encoder / decoder (HTTP/2)"
+  :depends-on ("encoding-protocol")
+  :serial t
+  :pathname "src/hpack"
+  :components ((:file "fields")
+               (:file "hpack")))
+
+(defsystem "encoding-protocol/qpack"
+  :description "RFC 9204 QPACK field section encoder / decoder (HTTP/3)"
+  :depends-on ("encoding-protocol/hpack")
+  :serial t
+  :pathname "src/hpack"
+  :components ((:file "qpack")))
+
 (defsystem "encoding-protocol/serdes"
   :depends-on ("encoding-protocol" "serdes-protocol")
   :serial t
@@ -70,6 +88,7 @@
 
 (defsystem "encoding-protocol/tests"
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
+               "encoding-protocol/hpack" "encoding-protocol/qpack"
                "serdes-protocol" "process-protocol" "process-backend-uiop" "rove")
   :pathname "tests"
   :serial t
@@ -80,6 +99,8 @@
                (:file "more-charsets-test")
                (:file "lazy-charsets-test")
                (:file "serdes-test")
+               (:file "hpack-test")
+               (:file "qpack-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp"))
   :perform (test-op (o c)

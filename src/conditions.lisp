@@ -32,3 +32,41 @@
              (format s "Transcode error~@[ (~S)~]~@[: ~A~]"
                      (encoding-transcode-error-encoding c)
                      (encoding-error-message c)))))
+
+(define-condition encoding-truncated-input (encoding-decode-error)
+  ((position :initarg :position :initform nil :reader encoding-truncated-input-position
+             :documentation "Index where the unfinished item starts."))
+  (:documentation "Input ended inside an item (a prefixed integer, a string literal,
+   an HPACK representation). More octets may complete it."))
+
+;;; Header compression (RFC 7541 HPACK, RFC 9204 QPACK). A failure leaves the
+;;; peers' dynamic tables out of step, so the connection cannot go on: CODE is
+;;; the wire error code the connection closes with.
+
+(define-condition field-compression-error (encoding-decode-error)
+  ((code :initarg :code :reader field-compression-error-code
+         :documentation "Wire error code: HTTP/2 COMPRESSION_ERROR or a QPACK code."))
+  (:report (lambda (c s)
+             (format s "~A (code #x~X)~@[: ~A~]"
+                     (type-of c) (field-compression-error-code c)
+                     (encoding-error-message c)))))
+
+(define-condition hpack-decode-error (field-compression-error) ()
+  (:default-initargs :code #x9)
+  (:documentation "RFC 7541 decoding failed. HTTP/2 closes the connection with
+   COMPRESSION_ERROR (0x9)."))
+
+(define-condition qpack-decompression-failed (field-compression-error) ()
+  (:default-initargs :code #x200)
+  (:documentation "RFC 9204 §6: an encoded field section cannot be decoded
+   (QPACK_DECOMPRESSION_FAILED, 0x200)."))
+
+(define-condition qpack-encoder-stream-error (field-compression-error) ()
+  (:default-initargs :code #x201)
+  (:documentation "RFC 9204 §6: a bad encoder stream instruction
+   (QPACK_ENCODER_STREAM_ERROR, 0x201)."))
+
+(define-condition qpack-decoder-stream-error (field-compression-error) ()
+  (:default-initargs :code #x202)
+  (:documentation "RFC 9204 §6: a bad decoder stream instruction
+   (QPACK_DECODER_STREAM_ERROR, 0x202)."))

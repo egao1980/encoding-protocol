@@ -1,6 +1,6 @@
 # encoding-protocol
 
-Text encodings (Babel, default **UTF-8**) and transfer encodings for [cl-stack](https://github.com/egao1980/cl-stack): RFC 4648 (Base16/32/64), RFC 2045 quoted-printable, and classic byte RLE.
+Text encodings (Babel, default **UTF-8**) and transfer encodings for [cl-stack](https://github.com/egao1980/cl-stack): RFC 4648 (Base16/32/64), RFC 2045 quoted-printable, classic byte RLE and the HPACK Huffman code. HTTP header compression (HPACK, QPACK) is in secondary systems.
 
 One `encode` / `decode` GF pair. Family decides polarity:
 
@@ -146,6 +146,61 @@ All are `encoding-error`s:
   ```
 
 - `encoding-transcode-error` — a character the charset cannot encode (`cannot encode '€' (U+20AC) at index 2`), or malformed input octets.
+
+## HTTP header compression: HPACK and QPACK
+
+The core system has the two building blocks both use:
+
+```lisp
+(encode "www.example.com" :encoding :hpack-huffman)  ; RFC 7541 Appendix B Huffman code
+(hpack-huffman-encode "no-cache")                     ; strings stand for their ISO-8859-1 octets
+(hpack-huffman-decode octets)                         ; strict: EOS or bad padding is an error
+(encode-prefix-integer 1337 5)                        ; RFC 7541 §5.1: #(31 154 10)
+(decode-prefix-integer #(31 154 10) 0 5)              ; 1337, 3
+```
+
+`encoding-protocol/hpack` (RFC 7541, HTTP/2) and `encoding-protocol/qpack`
+(RFC 9204, HTTP/3) are backend objects that keep a dynamic table. Use one per
+connection and direction, never shared. A field line is `(name value &key index
+huffman)`: `:index nil` keeps it out of the dynamic table, `:index :never` marks
+a sensitive value, and decoding gives `:index :never` back.
+
+```lisp
+(asdf:load-system "encoding-protocol/hpack")
+(let ((encoder (make-hpack-backend))      ; 4096 octets, the HTTP/2 default
+      (decoder (make-hpack-backend)))
+  (hpack-decode-fields decoder (hpack-encode-fields encoder '((":method" "GET")
+                                                              ("authorization" "t" :index :never)))))
+;; => ((":method" "GET") ("authorization" "t" :INDEX :NEVER)), NIL
+
+(hpack-change-table-size encoder 0)       ; the peer's SETTINGS_HEADER_TABLE_SIZE
+(hpack-decode-fields decoder octets :partial t) ; second value: where a cut-off block stops
+```
+
+```lisp
+(asdf:load-system "encoding-protocol/qpack")
+(let ((encoder (make-qpack-encoder :max-table-capacity 4096 :blocked-streams 16))
+      (decoder (make-qpack-decoder :max-table-capacity 4096 :blocked-streams 16)))
+  (multiple-value-bind (section encoder-stream) (qpack-encode-field-section encoder 0 fields)
+    (qpack-decoder-receive decoder encoder-stream)       ; => streams now unblocked
+    (qpack-decode-field-section decoder 0 section)       ; => fields, or NIL :BLOCKED
+    (qpack-encoder-receive encoder (qpack-decoder-take-instructions decoder))))
+```
+
+The QPACK encoder references entries the decoder has not acknowledged only
+while the peer's `SETTINGS_QPACK_BLOCKED_STREAMS` leaves room, and never evicts
+an entry still in use.
+
+Errors are `field-compression-error`s with the wire code in
+`field-compression-error-code`: `hpack-decode-error` (COMPRESSION_ERROR, 0x9),
+`qpack-decompression-failed` (0x200), `qpack-encoder-stream-error` (0x201) and
+`qpack-decoder-stream-error` (0x202). After one of them the dynamic tables are
+out of step, so the connection has to close.
+
+Tests: RFC 7541 Appendix C and RFC 9204 Appendix B, plus one connection each
+from python-hyper `hpack` 4.2.0 and `pylsqpack` 1.1.3 (ls-qpack), frozen by
+`tools/gen-header-fixtures.py`. The static and Huffman tables are generated from
+the RFC texts by `tools/gen-hpack-tables.py`.
 
 ## License
 
