@@ -4,7 +4,8 @@
 ;;; Python's UTF-8 codec (errors="replace" / "ignore", the incremental
 ;;; decoder's buffered tail): tools/gen-utf8-fixtures.py writes
 ;;; tests/fixtures/utf-8-replace.sexp. Python follows the Unicode maximal
-;;; subpart practice, as the WHATWG Encoding Standard does.
+;;; subpart practice, as the WHATWG Encoding Standard does. Characters are
+;;; written with CODE-CHAR: ABCL reads no Unicode character names (#23).
 
 (defvar *utf-8-cases* nil)
 
@@ -17,7 +18,7 @@
                               (cps-string ignore) tail)))
                     (first (fixture "utf-8-replace"))))))
 
-(defun feed-split (octets cuts &key (replacement #\REPLACEMENT_CHARACTER))
+(defun feed-split (octets cuts &key (replacement (code-char #xFFFD)))
   "OCTETS fed to one decoder in pieces cut at CUTS, then finished."
   (let ((decoder (make-utf-8-decoder :replacement replacement))
         (start 0))
@@ -48,9 +49,9 @@
 
 (deftest utf-8-lenient-table-3-8
   ;; Unicode 16, Table 3-8: 61 F1 80 80 E1 80 C2 62 80 63 80 BF 64
-  (ok (string= (format nil "a~C~C~Cb~Cc~C~Cd" #\REPLACEMENT_CHARACTER #\REPLACEMENT_CHARACTER
-                       #\REPLACEMENT_CHARACTER #\REPLACEMENT_CHARACTER
-                       #\REPLACEMENT_CHARACTER #\REPLACEMENT_CHARACTER)
+  (ok (string= (format nil "a~C~C~Cb~Cc~C~Cd" (code-char #xFFFD) (code-char #xFFFD)
+                       (code-char #xFFFD) (code-char #xFFFD)
+                       (code-char #xFFFD) (code-char #xFFFD))
                (decode-utf-8-lenient (octets #x61 #xF1 #x80 #x80 #xE1 #x80 #xC2 #x62
                                              #x80 #x63 #x80 #xBF #x64))))
   (ok (string= "a?b" (decode-utf-8-lenient (octets #x61 #xC0 #x62) :replacement #\?)))
@@ -74,7 +75,7 @@
 
 (deftest-parametrize utf-8-sequence-cuts
     ((char) :ids ("2-byte" "3-byte" "4-byte" "U+10FFFF")
-     (#\LATIN_SMALL_LETTER_E_WITH_ACUTE) (#\EURO_SIGN) ((code-char #x1F600)) ((code-char #x10FFFF)))
+     ((code-char #xE9)) ((code-char #x20AC)) ((code-char #x1F600)) ((code-char #x10FFFF)))
   (let* ((text (format nil "<~C>" char))
          (v (encode text)))
     (loop for cut from 1 below (1- (length v))
@@ -92,14 +93,14 @@
       (ok (string= "a" text))
       (ok (= 1 consumed)))
     (multiple-value-bind (text consumed) (decode-utf-8-chunk v :final t)
-      (ok (string= (format nil "a~C" #\REPLACEMENT_CHARACTER) text) ":final t: one U+FFFD")
+      (ok (string= (format nil "a~C" (code-char #xFFFD)) text) ":final t: one U+FFFD")
       (ok (= 3 consumed)))
     (multiple-value-bind (text consumed) (decode-utf-8-chunk v :final t :replacement nil)
       (ok (string= "a" text))
       (ok (= 3 consumed))))
   ;; An invalid prefix is no tail: it is replaced now.
   (multiple-value-bind (text consumed) (decode-utf-8-chunk (octets #x61 #xE0 #x80))
-    (ok (string= (format nil "a~C~C" #\REPLACEMENT_CHARACTER #\REPLACEMENT_CHARACTER) text))
+    (ok (string= (format nil "a~C~C" (code-char #xFFFD) (code-char #xFFFD)) text))
     (ok (= 3 consumed)))
   (ok (= 0 (utf-8-incomplete-tail-length (octets #xF0 #x9F #x98 #x80))))
   (ok (= 3 (utf-8-incomplete-tail-length (octets #xF0 #x9F #x98))))
@@ -112,13 +113,13 @@
   (let ((decoder (make-utf-8-decoder)))
     (ok (string= "" (utf-8-decoder-feed decoder (octets #xF0 #x9F))))
     (ok (= 2 (utf-8-decoder-pending decoder)))
-    (ok (string= (string #\REPLACEMENT_CHARACTER) (utf-8-decoder-finish decoder)))
+    (ok (string= (string (code-char #xFFFD)) (utf-8-decoder-finish decoder)))
     (ok (= 0 (utf-8-decoder-pending decoder)) "finish resets")
     (ok (string= "" (utf-8-decoder-finish decoder)))
     (ok (string= "x" (utf-8-decoder-feed decoder (octets #x78))) "usable after finish"))
   (let ((decoder (make-utf-8-decoder)))
     (utf-8-decoder-feed decoder (octets #xE2))
-    (ok (string= (format nil "~C!" #\REPLACEMENT_CHARACTER)
+    (ok (string= (format nil "~C!" (code-char #xFFFD))
                  (utf-8-decoder-feed decoder (octets #x21) :final t))
         ":final t on feed flushes")
     (utf-8-decoder-feed decoder (octets #xE2))

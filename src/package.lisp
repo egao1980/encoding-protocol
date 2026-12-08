@@ -31,6 +31,7 @@
            #:percent-decode
            #:percent-decode-octets
            #:decode-utf-8-strict
+           #:+replacement-character+
            #:decode-utf-8-lenient
            #:decode-utf-8-chunk
            #:utf-8-sequence-length
