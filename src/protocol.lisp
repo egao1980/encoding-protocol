@@ -226,10 +226,16 @@
 (defun %resolved-encoding (encoding)
   ;; Loading a charset system waits for %TEXT-ENCODING: transfer encodings
   ;; never need one.
-  (%normalize-name
-   (or encoding
-       (and *encoding-backend* (encoding-backend-encoding *encoding-backend*))
-       *encoding*)))
+  (let ((name (or encoding
+                  (and *encoding-backend* (encoding-backend-encoding *encoding-backend*))
+                  *encoding*)))
+    ;; Canonical keywords skip the name lookup (it conses a key string).
+    (case name
+      ((:base64 :base64url :base32 :base32hex :base16 :quoted-printable :rle
+        :hpack-huffman :utf-8)
+       name)
+      (:hex :base16)
+      (t (%normalize-name name)))))
 
 (defun %encoding-family (encoding)
   "Transfer encodings are RFC 4648 / QP / RLE / HPACK Huffman. Everything else is
@@ -335,10 +341,12 @@
          (out (ecase (%encoding-family encoding)
                 (:rfc4648
                  (%wrap-columns
-                  (%encode-octets octets (or (find-rfc4648-spec encoding)
-                                             (error 'encoding-unknown-encoding
-                                                    :encoding encoding))
-                                  :pad (%effective-pad pad pad-p))
+                  (if (eq encoding :base16)
+                      (%encode-base16 octets)
+                      (%encode-octets octets (or (find-rfc4648-spec encoding)
+                                                 (error 'encoding-unknown-encoding
+                                                        :encoding encoding))
+                                      :pad (%effective-pad pad pad-p)))
                   columns))
                 (:quoted-printable
                  (%encode-quoted-printable octets
@@ -389,11 +397,12 @@
 (defun %decode-transfer (source encoding pad pad-p strict strict-p)
   (ecase (%encoding-family encoding)
     (:rfc4648
-     (%decode-string (%as-ascii-string source)
-                     (or (find-rfc4648-spec encoding)
-                         (error 'encoding-unknown-encoding :encoding encoding))
-                     :pad (%effective-pad pad pad-p)
-                     :strict (%effective-strict strict strict-p)))
+     (funcall (if (eq encoding :base16) #'%decode-base16 #'%decode-string)
+              (%as-ascii-string source)
+              (or (find-rfc4648-spec encoding)
+                  (error 'encoding-unknown-encoding :encoding encoding))
+              :pad (%effective-pad pad pad-p)
+              :strict (%effective-strict strict strict-p)))
     (:quoted-printable
      (%decode-quoted-printable (%as-ascii-string source)))
     (:rle

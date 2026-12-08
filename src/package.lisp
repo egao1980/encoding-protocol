@@ -25,6 +25,8 @@
            #:decode
            #:encode-to-octets
            #:decode-octets
+           #:encode-base16
+           #:decode-base16
            #:rle-runs
            #:expand-rle-runs
            #:percent-encode

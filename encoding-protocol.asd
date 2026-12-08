@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.8.1"
+  :version "0.9.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman)"
   :author "egao1980"
   :license "MIT"
@@ -103,9 +103,11 @@
                (:file "hpack-test")
                (:file "qpack-test")
                (:file "utf-8-test")
+               (:file "base16-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
-               (:static-file "fixtures/utf-8-replace.sexp"))
+               (:static-file "fixtures/utf-8-replace.sexp")
+               (:static-file "fixtures/base16.sexp"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

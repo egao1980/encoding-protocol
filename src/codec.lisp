@@ -57,14 +57,15 @@
 (defun find-rfc4648-spec (encoding)
   (find encoding *rfc4648-specs* :key #'rfc4648-spec-name :test #'eq))
 
-(defun %wrap-columns (string columns &key (break (format nil "~C~C" #\Return #\Newline)))
-  "Insert BREAK every COLUMNS characters. No trailing break."
+(defun %wrap-columns (string columns &key break)
+  "Insert BREAK (default CRLF) every COLUMNS characters. No trailing break."
   (cond
     ((or (null columns) (not (plusp columns)) (< (length string) columns))
      string)
     (t
      (let ((out (make-string-output-stream))
-           (n (length string)))
+           (n (length string))
+           (break (or break (coerce '(#\Return #\Newline) 'string))))
        (loop for i from 0 below n by columns
              for end = (min n (+ i columns))
              do (write-string string out :start i :end end)
@@ -224,4 +225,129 @@
                                        pad-count final want)))))
           ((plusp pad-count)
            (error 'encoding-decode-error :message "unexpected pad character")))))
-    (coerce out '(vector (unsigned-byte 8)))))
+    (coerce out '(simple-array (unsigned-byte 8) (*)))))
+
+;;; Base16 fast path (#25): typed loops over simple vectors with lookup
+;;; tables. Other vectors are copied to a simple one first.
+
+(deftype %octet-vector () '(simple-array (unsigned-byte 8) (*)))
+
+(defmacro %hex-digits (lower)
+  `(if ,lower
+       (load-time-value (coerce "0123456789abcdef" 'simple-base-string) t)
+       (load-time-value (coerce "0123456789ABCDEF" 'simple-base-string) t)))
+
+(defun %base16-decode-table ()
+  (load-time-value
+   (let ((table (make-array 256 :element-type '(signed-byte 8) :initial-element -1)))
+     (loop for i from 0 below 16
+           do (setf (aref table (char-code (char "0123456789ABCDEF" i))) i
+                    (aref table (char-code (char "0123456789abcdef" i))) i))
+     table)
+   t))
+
+(defun %check-bounds (sequence start end)
+  "END defaulted; a TYPE-ERROR unless 0 <= START <= END <= length."
+  (let* ((length (length sequence))
+         (end (or end length)))
+    (unless (and (typep start 'fixnum) (typep end 'fixnum) (<= 0 start end length))
+      (error 'type-error :datum (list start end)
+                         :expected-type (list 'integer 0 length)))
+    (values start end)))
+
+(defun %encode-base16-simple (octets start end lower)
+  (declare (type %octet-vector octets) (type fixnum start end)
+           (optimize speed (safety 0)))
+  (let ((digits (%hex-digits lower))
+        (out (make-string (* 2 (- end start))))
+        (j 0))
+    (declare (type simple-base-string digits) (type fixnum j))
+    (loop for i of-type fixnum from start below end
+          do (let ((b (aref octets i)))
+               (setf (schar out j) (schar digits (ash b -4))
+                     (schar out (1+ j)) (schar digits (logand b 15)))
+               (incf j 2)))
+    out))
+
+(defun %simple-octet-range (value start end)
+  "VALUE[START, END) as (values simple-octet-vector start end). Copies only
+   when VALUE is not a simple octet vector; an element that is not an octet
+   signals ENCODING-ENCODE-ERROR."
+  (if (typep value '%octet-vector)
+      (values value start end)
+      (let ((v (make-array (- end start) :element-type '(unsigned-byte 8))))
+        (if (typep value '(vector (unsigned-byte 8)))
+            (replace v value :start2 start :end2 end)
+            (loop for i from start below end
+                  for j from 0
+                  for b = (aref value i)
+                  do (if (typep b '(unsigned-byte 8))
+                         (setf (aref v j) b)
+                         (error 'encoding-encode-error
+                                :message "cannot treat value as octets"))))
+        (values v 0 (- end start)))))
+
+(defun %encode-base16 (octets &key (start 0) end lower)
+  (multiple-value-bind (start end) (%check-bounds octets start end)
+    (multiple-value-bind (v start end) (%simple-octet-range octets start end)
+      (%encode-base16-simple v start end lower))))
+
+(defun %decode-base16-simple (string start end)
+  "Octets of STRING[START, END) when it is hex digit pairs only, else NIL."
+  (declare (type simple-string string) (type fixnum start end)
+           (optimize speed (safety 0)))
+  (let ((n (- end start)))
+    (when (evenp n)
+      (let ((out (make-array (ash n -1) :element-type '(unsigned-byte 8)))
+            (table (%base16-decode-table)))
+        (declare (type (simple-array (signed-byte 8) (256)) table))
+        (macrolet ((body (type)
+                     `(let ((string string))
+                        (declare (type ,type string))
+                        (loop for i of-type fixnum from start below end by 2
+                              for j of-type fixnum from 0
+                              do (let ((hi (char-code (schar string i)))
+                                       (lo (char-code (schar string (1+ i)))))
+                                   (when (or (>= hi 256) (>= lo 256))
+                                     (return-from %decode-base16-simple nil))
+                                   (let ((a (aref table hi))
+                                         (b (aref table lo)))
+                                     (when (or (minusp a) (minusp b))
+                                       (return-from %decode-base16-simple nil))
+                                     (setf (aref out j) (logior (ash a 4) b))))))))
+          (typecase string
+            ((simple-array character (*)) (body (simple-array character (*))))
+            (simple-base-string (body simple-base-string))
+            (t (return-from %decode-base16-simple nil))))
+        out))))
+
+(defun %decode-base16 (string spec &key (start 0) end (pad t) strict)
+  "Base16 STRING[START, END): the fast path for digit pairs, else
+   %DECODE-STRING (whitespace, padding, odd length, bad characters)."
+  (multiple-value-bind (start end) (%check-bounds string start end)
+    (or (and (simple-string-p string)
+             (%decode-base16-simple string start end))
+        ;; SUBSEQ of a string is a simple string.
+        (let ((s (if (and (simple-string-p string) (zerop start) (= end (length string)))
+                     string
+                     (subseq string start end))))
+          (or (and (not (simple-string-p string))
+                   (%decode-base16-simple s 0 (length s)))
+              (%decode-string s spec :pad pad :strict strict))))))
+
+(defun encode-base16 (octets &key (start 0) end (case :upper))
+  "OCTETS[START, END) as Base16 (RFC 4648 §8), two hex digits per octet.
+   CASE :UPPER (the default, as ENCODE gives) or :LOWER (as Python's
+   bytes.hex()). OCTETS may be any vector of octets, or a string (its UTF-8
+   octets). → (SIMPLE-ARRAY CHARACTER (*))."
+  (check-type case (member :upper :lower))
+  (%encode-base16 (if (stringp octets) (%as-octets octets) octets)
+                  :start start :end end :lower (eq case :lower)))
+
+(defun decode-base16 (string &key (start 0) end strict)
+  "Octets from the Base16 STRING[START, END), either case. As DECODE with
+   :ENCODING :BASE16: whitespace is skipped and a dangling digit dropped
+   unless STRICT; a bad character signals ENCODING-DECODE-ERROR (restarts
+   CONTINUE and USE-VALUE). → (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (*))."
+  (%decode-base16 (%as-ascii-string string) (find-rfc4648-spec :base16)
+                  :start start :end end :strict strict))
