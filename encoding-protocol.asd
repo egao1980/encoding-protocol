@@ -1,7 +1,7 @@
 (defsystem "encoding-protocol"
   :version "0.9.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("babel" "alexandria" "bordeaux-threads")
   :serial t
