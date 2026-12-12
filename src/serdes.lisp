@@ -82,6 +82,10 @@
                                    :media-type "quoted-printable")
   (serdes-protocol:register-format :rle
                                    (make-rfc4648-serdes-backend :encoding :rle)
-                                   :binary t))
+                                   :binary t)
+  (serdes-protocol:register-format :html
+                                   (make-rfc4648-serdes-backend :encoding :html))
+  (serdes-protocol:register-format :html-attribute
+                                   (make-rfc4648-serdes-backend :encoding :html-attribute)))
 
 (%install-formats)

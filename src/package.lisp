@@ -27,6 +27,13 @@
            #:decode-octets
            #:encode-base16
            #:decode-base16
+           #:encode-html
+           #:decode-html
+           #:html-character-reference-at
+           #:html-named-character-reference
+           #:html-parse-issue
+           #:html-parse-issue-code
+           #:html-parse-issue-position
            #:rle-runs
            #:expand-rle-runs
            #:percent-encode

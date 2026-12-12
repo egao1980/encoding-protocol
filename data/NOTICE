@@ -1,0 +1,13 @@
+entities.json
+  The WHATWG HTML named character reference table, copied unchanged from
+  https://html.spec.whatwg.org/entities.json (fetched 2026-12-12).
+  HTML Living Standard, Copyright (c) WHATWG (Apple, Google, Mozilla,
+  Microsoft). Licensed under the Creative Commons Attribution 4.0
+  International License: https://creativecommons.org/licenses/by/4.0/
+  src/html-entities.lisp is generated from it by tools/gen-entities.py.
+
+../tests/fixtures/html5lib/*.test
+  Tokenizer tests entities.test, namedEntities.test, numericEntities.test,
+  copied unchanged from https://github.com/html5lib/html5lib-tests
+  (commit c5495c539ca8a79c3c5107f5f14010bcff9a35d5, tokenizer/).
+  MIT licence, see ../tests/fixtures/html5lib/LICENSE.
