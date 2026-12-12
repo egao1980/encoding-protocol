@@ -93,9 +93,9 @@
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
                "encoding-protocol/hpack" "encoding-protocol/qpack"
                "serdes-protocol" "process-protocol" "process-backend-uiop" "rove"
-               ;; html-test reads the WHATWG / html5lib JSON corpora. yason: jzon 1.1.4
-               ;; decodes surrogate pairs from \ud840 up wrongly.
-               "json-protocol" "json-backend-yason")
+               ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
+               ;; 0.3.2 decodes surrogate pairs past plane 1 right (json-protocol#37).
+               "json-protocol" (:version "json-backend-jzon" "0.3.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
