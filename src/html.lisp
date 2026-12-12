@@ -153,11 +153,13 @@ HTML-PARSE-ISSUE (not an error: unhandled, decoding goes on)."
                          (progn (write-string decoded out) (setf i next))
                          (progn (write-char #\& out) (incf i))))))))))
 
-(defun encode-html (string &key attribute stream)
+(defun encode-html (string &key attribute quotes stream)
   "STRING with the characters HTML gives meaning written as character
 references: & < > for text content, or with ATTRIBUTE & \" < for a
-double-quoted attribute value. With STREAM: write there and return NIL;
-else return a new string."
+double-quoted attribute value. QUOTES (0.11.0, text mode only): also \" and '
+as &#34; and &#39; (markupsafe's spelling, Jinja's escape), so the result is
+safe in text and in a quoted attribute value. With STREAM: write there and
+return NIL; else return a new string."
   (check-type string string)
   (flet ((emit (out)
            (if attribute
@@ -172,6 +174,8 @@ else return a new string."
                           (#\& (write-string "&amp;" out))
                           (#\< (write-string "&lt;" out))
                           (#\> (write-string "&gt;" out))
+                          (#\" (if quotes (write-string "&#34;" out) (write-char ch out)))
+                          (#\' (if quotes (write-string "&#39;" out) (write-char ch out)))
                           (t (write-char ch out)))))))
     (if stream
         (progn (emit stream) nil)
