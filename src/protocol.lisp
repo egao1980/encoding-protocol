@@ -33,6 +33,8 @@
                  (:base32 "base32" "b32")
                  (:base32hex "base32hex" "b32hex")
                  (:base16 "base16" "hex" "hexadecimal")
+                 (:html "html" "html-text")
+                 (:html-attribute "html-attribute" "html-attr")
                  (:quoted-printable "quoted-printable" "qp")
                  (:rle "rle" "run-length")
                  (:hpack-huffman "hpack-huffman")
@@ -232,19 +234,21 @@
     ;; Canonical keywords skip the name lookup (it conses a key string).
     (case name
       ((:base64 :base64url :base32 :base32hex :base16 :quoted-printable :rle
-        :hpack-huffman :utf-8)
+        :hpack-huffman :html :html-attribute :utf-8)
        name)
       (:hex :base16)
       (t (%normalize-name name)))))
 
 (defun %encoding-family (encoding)
-  "Transfer encodings are RFC 4648 / QP / RLE / HPACK Huffman. Everything else is
-   a Babel charset."
+  "Transfer encodings are RFC 4648 / QP / RLE / HPACK Huffman, and :HTML /
+   :HTML-ATTRIBUTE (character references, string to string). Everything else
+   is a Babel charset."
   (case encoding
     ((:base64 :base64url :base32 :base32hex :base16) :rfc4648)
     (:quoted-printable :quoted-printable)
     (:rle :rle)
     (:hpack-huffman :hpack-huffman)
+    ((:html :html-attribute) :html)
     (t :text)))
 
 (defun %effective-pad (pad pad-p)
@@ -356,26 +360,37 @@
                  (coerce (hpack-huffman-encode octets) '(simple-array (unsigned-byte 8) (*)))))))
     (%emit out stream)))
 
+(defun %encode-html (value encoding stream)
+  (unless (stringp value)
+    (error 'encoding-encode-error
+           :message (format nil "encode ~S wants a string, got ~S"
+                            encoding (type-of value))))
+  (%emit (encode-html value :attribute (eq encoding :html-attribute)) stream))
+
 (defgeneric encode (value &key encoding pad columns stream)
   (:documentation
    "Encode VALUE.
     :text family (:utf-8 default, plus any Babel charset): string → octets.
     RFC 4648 / QP: octets (or string via UTF-8) → text. RLE and :HPACK-HUFFMAN
-    (RFC 7541 Appendix B): octets (or string via UTF-8) → octets."))
+    (RFC 7541 Appendix B): octets (or string via UTF-8) → octets.
+    :HTML / :HTML-ATTRIBUTE: string → string, escaped as text content or a
+    double-quoted attribute value (ENCODE-HTML)."))
 
 (defmethod encode (value &key (encoding nil) (pad t pad-p)
                            (columns nil columns-p) stream)
   (let ((enc (%resolved-encoding encoding)))
-    (if (eq (%encoding-family enc) :text)
-        (%encode-text value enc stream)
-        (%encode-transfer value enc pad pad-p columns columns-p stream))))
+    (case (%encoding-family enc)
+      (:text (%encode-text value enc stream))
+      (:html (%encode-html value enc stream))
+      (t (%encode-transfer value enc pad pad-p columns columns-p stream)))))
 
 (defmethod encode ((value string) &key (encoding nil) (pad t pad-p)
                                     (columns nil columns-p) stream)
   (let ((enc (%resolved-encoding encoding)))
-    (if (eq (%encoding-family enc) :text)
-        (%encode-text value enc stream)
-        (%encode-transfer value enc pad pad-p columns columns-p stream))))
+    (case (%encoding-family enc)
+      (:text (%encode-text value enc stream))
+      (:html (%encode-html value enc stream))
+      (t (%encode-transfer value enc pad pad-p columns columns-p stream)))))
 
 (defun %decode-text (source encoding)
   (let ((encoding (%text-encoding encoding)))
@@ -416,16 +431,21 @@
    "Decode SOURCE.
     :text family (:utf-8 default): octets → string (string source is identity).
     :UTF-8 with :STRICT T uses DECODE-UTF-8-STRICT (no overlong forms or surrogates).
-    RFC 4648 / QP / RLE / :HPACK-HUFFMAN: → octets."))
+    RFC 4648 / QP / RLE / :HPACK-HUFFMAN: → octets.
+    :HTML / :HTML-ATTRIBUTE: a string (or UTF-8 octets, or a character stream)
+    → string with its character references decoded (DECODE-HTML)."))
 
 (defmethod decode (source &key (encoding nil) (pad t pad-p) (strict nil strict-p))
   (let ((enc (%resolved-encoding encoding)))
-    (if (eq (%encoding-family enc) :text)
-        (if (and (eq enc :utf-8) (%effective-strict strict strict-p)
-                 (vectorp source) (not (stringp source)))
-            (decode-utf-8-strict source)
-            (%decode-text source enc))
-        (%decode-transfer source enc pad pad-p strict strict-p))))
+    (case (%encoding-family enc)
+      (:text
+       (if (and (eq enc :utf-8) (%effective-strict strict strict-p)
+                (vectorp source) (not (stringp source)))
+           (decode-utf-8-strict source)
+           (%decode-text source enc)))
+      (:html
+       (decode-html (%as-html-string source) :attribute (eq enc :html-attribute)))
+      (t (%decode-transfer source enc pad pad-p strict strict-p)))))
 
 (defun encode-to-octets (value &key encoding (pad t pad-p) columns)
   (let ((encoded (apply #'encode value :encoding encoding

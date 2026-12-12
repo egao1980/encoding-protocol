@@ -7,10 +7,11 @@ One `encode` / `decode` GF pair. Family decides polarity:
 - **`:text`** (`:utf-8` default, `:ascii`, `:iso-8859-1`, plus any Babel charset) — string → bytes
 - **RFC 4648 / QP** — bytes → string (pass `:encoding` explicitly)
 - **`:rle`** — octets → octets
+- **`:html`** / **`:html-attribute`** — string → string (character references)
 
 Not HTTP `Content-Encoding` (gzip / br / zstd / snappy). MIME CTE line-wrapping is `:columns 76` on encode. Parquet hybrid RLE/bit-packing stays in `arrow-protocol`.
 
-Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.com/egao1980/serdes-protocol) `:base64` `:base64url` `:base32` `:base32hex` `:base16` (`:hex` alias) `:quoted-printable` `:rle`. The core system depends only on Babel (implementation, not a consumer API).
+Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.com/egao1980/serdes-protocol) `:base64` `:base64url` `:base32` `:base32hex` `:base16` (`:hex` alias) `:quoted-printable` `:rle` `:html` `:html-attribute`. The core system depends only on Babel (implementation, not a consumer API).
 
 ```lisp
 (asdf:load-system "encoding-protocol")   ; nick stack-encoding
@@ -185,6 +186,31 @@ All are `encoding-error`s:
   ```
 
 - `encoding-transcode-error` — a character the charset cannot encode (`cannot encode '€' (U+20AC) at index 2`), or malformed input octets.
+
+## HTML character references (0.10.0)
+
+`decode` with `:encoding :html` reads character references by the WHATWG tokenizer rules: the full named table (2231 names, legacy names without `;` included, longest match first), decimal and hex, C1 controls remapped as windows-1252, out-of-range and surrogates to U+FFFD. `:html-attribute` uses the attribute-value rules: a legacy name followed by `=` or a letter or digit stays as written. `encode` is the escaping counterpart: `& < >` in text, `& " <` in a double-quoted attribute value.
+
+```lisp
+(decode "a &amp; b &notin; &#x41;" :encoding :html)     ; "a & b ∉ A"
+(decode "/q?a=1&copy=2" :encoding :html-attribute)      ; "/q?a=1&copy=2"
+(encode "<a href=\"x\">" :encoding :html)               ; "&lt;a href=\"x\"&gt;"
+(encode "say \"hi\" & go" :encoding :html-attribute)    ; "say &quot;hi&quot; &amp; go"
+
+(decode-html "x&lt;y" :start 1 :end 5)                  ; "<"
+(encode-html "<b>" :attribute t :stream out)            ; writes "&lt;b>", returns NIL
+(html-character-reference-at "&lt;x" 0)                 ; "<", 4 (NIL: the & is literal)
+(html-named-character-reference "lang;")                ; "⟨"
+```
+
+`decode` also takes UTF-8 octets or a character stream. WHATWG parse errors are signalled as `html-parse-issue` (`html-parse-issue-code`, a keyword such as `:missing-semicolon-after-character-reference`, and `html-parse-issue-position`). It is a plain `condition`, not an error: with no handler decoding goes on, as a browser does.
+
+```lisp
+(handler-bind ((html-parse-issue (lambda (c) (push (html-parse-issue-code c) issues))))
+  (decode "&amp" :encoding :html))                      ; "&", one issue
+```
+
+Tests: every entry of the WHATWG `entities.json` (2231 of 2231 agree) and the html5lib tokenizer tests `entities`, `numericEntities`, `namedEntities` (4626 of 4626). The data is vendored with its licences (`data/NOTICE`); `tools/gen-entities.py` generates `src/html-entities.lisp`.
 
 ## HTTP header compression: HPACK and QPACK
 
