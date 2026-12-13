@@ -241,6 +241,15 @@
                   (handler-bind ((encoding-unknown-encoding
                                    (lambda (e) (use-value :ascii e))))
                     (encode "a" :encoding "x-test-charset"))))))
+  (testing "a system missing from a loaded .asd leaves ASDF's loaded systems alone"
+    ;; ASDF 3.1 (ECL's bundled one) re-reads encoding-protocol.asd to look
+    ;; for a missing secondary system, which resets every system it defines.
+    (let ((encoding-protocol::*optional-charsets*
+            (acons :x-test-charset "encoding-protocol/x-test"
+                   encoding-protocol::*optional-charsets*)))
+      (ok (signals (encode "a" :encoding "x-test-charset") 'encoding-unknown-encoding))
+      (ok (asdf:component-loaded-p "encoding-protocol"))
+      (ok (asdf:component-loaded-p "encoding-protocol/big5"))))
   (testing "a charset with no providing system has no system"
     (ok (null (nth-value 1 (normalize-encoding "x-no-such-charset"))))
     (handler-case (encode "a" :encoding "x-no-such-charset")
