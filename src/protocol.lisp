@@ -299,32 +299,34 @@
   ;; Babel's own error for an unmappable character is unreliable: KOI8
   ;; encoders signal (ERROR T …), CP932 / EUC-JP a TYPE-ERROR on NIL.
   ;; Locate the character ourselves and report it.
-  (handler-case
-      (babel:string-to-octets string :encoding encoding)
-    (error (e)
-      (let ((index (%unencodable-index string encoding)))
-        (error 'encoding-transcode-error
-               :encoding encoding
-               :message (if index
-                            (let ((ch (char string index)))
-                              (format nil "cannot encode '~C' (U+~4,'0X) at index ~D"
-                                      ch (char-code ch) index))
-                            (princ-to-string e)))))))
+  (or (%host-string-to-octets string encoding)
+      (handler-case
+          (babel:string-to-octets string :encoding encoding)
+        (error (e)
+          (let ((index (%unencodable-index string encoding)))
+            (error 'encoding-transcode-error
+                   :encoding encoding
+                   :message (if index
+                                (let ((ch (char string index)))
+                                  (format nil "cannot encode '~C' (U+~4,'0X) at index ~D"
+                                          ch (char-code ch) index))
+                                (princ-to-string e))))))))
 
 (defun %babel-octets-to-string (octets encoding)
-  (handler-case
-      (babel:octets-to-string octets :encoding encoding)
-    (babel-encodings:character-coding-error (e)
-      (error 'encoding-transcode-error
-             :encoding encoding
-             :message (princ-to-string e)))
-    (error ()
-      ;; Babel's multibyte decoders fail on truncated or unmapped input with
-      ;; TYPE-ERROR / index errors rather than a coding error.
-      (error 'encoding-transcode-error
-             :encoding encoding
-             :message (format nil "malformed ~A input (~D octets)"
-                              encoding (length octets))))))
+  (or (%host-octets-to-string octets encoding)
+      (handler-case
+          (babel:octets-to-string octets :encoding encoding)
+        (babel-encodings:character-coding-error (e)
+          (error 'encoding-transcode-error
+                 :encoding encoding
+                 :message (princ-to-string e)))
+        (error ()
+          ;; Babel's multibyte decoders fail on truncated or unmapped input with
+          ;; TYPE-ERROR / index errors rather than a coding error.
+          (error 'encoding-transcode-error
+                 :encoding encoding
+                 :message (format nil "malformed ~A input (~D octets)"
+                                  encoding (length octets)))))))
 
 (defun %emit (out stream)
   (cond
