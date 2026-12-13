@@ -126,6 +126,16 @@ signalled, in order."
   (ok (string= "&lt;a>&amp;&quot;b&quot; 'c'" (encode-html "<a>&\"b\" 'c'" :attribute t)))
   (ok (string= "&lt;a>&amp;&quot;b&quot;" (encode "<a>&\"b\"" :encoding :html-attribute))))
 
+(deftest html-encode-quotes
+  ;; markupsafe.escape (Jinja |e): & < > " ' -> &amp; &lt; &gt; &#34; &#39;
+  (ok (string= "a&lt;b&gt;&amp;c &#34;q&#34; &#39;x&#39;"
+               (encode-html "a<b>&c \"q\" 'x'" :quotes t)))
+  (ok (string= "" (encode-html "" :quotes t)))
+  (ok (string= "&#34;" (with-output-to-string (s)
+                         (ok (null (encode-html "\"" :quotes t :stream s))))))
+  (ok (string= "&quot;'" (encode-html "\"'" :attribute t :quotes t))
+      "QUOTES is for text mode; :attribute keeps its rules"))
+
 (deftest html-encode-stream
   (ok (string= "x&lt;y" (with-output-to-string (s)
                           (ok (null (encode-html "x<y" :stream s))))))

@@ -189,7 +189,7 @@ All are `encoding-error`s:
 
 ## HTML character references (0.10.0)
 
-`decode` with `:encoding :html` reads character references by the WHATWG tokenizer rules: the full named table (2231 names, legacy names without `;` included, longest match first), decimal and hex, C1 controls remapped as windows-1252, out-of-range and surrogates to U+FFFD. `:html-attribute` uses the attribute-value rules: a legacy name followed by `=` or a letter or digit stays as written. `encode` is the escaping counterpart: `& < >` in text, `& " <` in a double-quoted attribute value.
+`decode` with `:encoding :html` reads character references by the WHATWG tokenizer rules: the full named table (2231 names, legacy names without `;` included, longest match first), decimal and hex, C1 controls remapped as windows-1252, out-of-range and surrogates to U+FFFD. `:html-attribute` uses the attribute-value rules: a legacy name followed by `=` or a letter or digit stays as written. `encode` is the escaping counterpart: `& < >` in text, `& " <` in a double-quoted attribute value. `(encode-html s :quotes t)` (0.11.0) also writes `"` and `'` as `&#34;` / `&#39;`: markupsafe's (Jinja's `|e`) output, safe in text and in a quoted attribute.
 
 ```lisp
 (decode "a &amp; b &notin; &#x41;" :encoding :html)     ; "a & b ∉ A"
