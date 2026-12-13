@@ -64,6 +64,25 @@
          (symbol (and package (find-symbol name package))))
     (and symbol (fboundp symbol) (symbol-function symbol))))
 
+(defun %missing-from-loaded-asd (system)
+  "An ASDF MISSING-COMPONENT for SYSTEM when it is a secondary system whose
+   primary system is registered and, once ASDF has checked that .asd is
+   current, still does not define it. NIL otherwise. ASDF 3.1 (ECL's bundled
+   one) re-reads the primary .asd to search for a missing secondary system,
+   which resets every system that file defines: loaded systems then look
+   unloaded and load again (issue #27)."
+  (let ((registered-system (%asdf-function "REGISTERED-SYSTEM"))
+        (primary-system-name (%asdf-function "PRIMARY-SYSTEM-NAME"))
+        (find-system (%asdf-function "FIND-SYSTEM")))
+    (when (and registered-system primary-system-name find-system)
+      (let ((primary (funcall primary-system-name system)))
+        (when (and (string/= primary system)
+                   (funcall registered-system primary)
+                   ;; Re-reads the primary .asd only when it changed on disk.
+                   (funcall find-system primary nil)
+                   (null (funcall registered-system system)))
+          (make-condition (find-symbol "MISSING-COMPONENT" "ASDF") :requires system))))))
+
 (defun %asdf-load-quietly (system)
   "Load SYSTEM with ASDF, writing nothing to *STANDARD-OUTPUT*. NIL, or the
    condition that stopped the load."
@@ -78,8 +97,8 @@
                   (*compile-print* nil)
                   (*load-verbose* nil)
                   (*load-print* nil))
-              (funcall load-system system)
-              nil)
+              (or (%missing-from-loaded-asd system)
+                  (progn (funcall load-system system) nil)))
           ;; The caller signals ENCODING-UNKNOWN-ENCODING with this as its
           ;; LOAD-ERROR: a missing system or a failed compile is never a raw
           ;; ASDF error to callers of ENCODE / DECODE.
