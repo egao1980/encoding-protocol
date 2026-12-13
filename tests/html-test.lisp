@@ -169,14 +169,7 @@ signalled, in order."
     (maphash
      (lambda (key entry)
        (incf count)
-       (let* ((expected (let ((characters (json-key entry "characters")))
-                          ;; json-backend-jzon on ABCL cuts 𝔄 to one character
-                          ;; (json-protocol#43): build the text from the code points there.
-                          (if (and (<= char-code-limit #x10000)
-                                   (some (lambda (cp) (> cp #xFFFF)) (json-key entry "codepoints")))
-                              (apply #'concatenate 'string
-                                     (map 'list #'code-point-string (json-key entry "codepoints")))
-                              characters)))
+       (let* ((expected (json-key entry "characters"))
               (points (coerce (json-key entry "codepoints") 'list))
               (legacy (char/= #\; (char key (1- (length key))))))
          (multiple-value-bind (text codes)
@@ -229,32 +222,25 @@ neither shape."
                  codes))))))
 
 (defun check-html5lib (file)
-  "→ (values count total bad skipped). SKIPPED: cases past U+FFFF on a Lisp
-   where json-backend-jzon cuts \\u surrogate pairs (ABCL, json-protocol#43)."
+  "→ (values count total bad)."
   (let ((tests (json-key (read-json file) "tests"))
-        (count 0) (bad '()) (skipped 0))
+        (count 0) (bad '()))
     (loop for test across tests
           do (multiple-value-bind (input attribute-p expected codes) (html5lib-case test)
                (when input
                  (incf count)
                  (multiple-value-bind (text issues)
                      (issue-codes (lambda () (decode-html input :attribute attribute-p)))
-                   (cond
-                     ((and (string= expected text) (equal codes issues)))
-                     ((and (<= char-code-limit #x10000)
-                           (some (lambda (cp) (> cp #xFFFF)) (string-code-points text)))
-                      (incf skipped))
-                     (t (push (json-key test "description") bad)))))))
-    (values count (length tests) bad skipped)))
+                   (unless (and (string= expected text) (equal codes issues))
+                     (push (json-key test "description") bad))))))
+    (values count (length tests) bad)))
 
 (deftest-parametrize html5lib-tokenizer
     ((file) :ids ("entities" "numeric" "named")
      ("tests/fixtures/html5lib/entities.test")
      ("tests/fixtures/html5lib/numericEntities.test")
      ("tests/fixtures/html5lib/namedEntities.test"))
-  (multiple-value-bind (count total bad skipped) (check-html5lib file)
+  (multiple-value-bind (count total bad) (check-html5lib file)
     (ok (= count total) (format nil "~D of ~D cases have a known shape" count total))
-    (when (plusp skipped)
-      (skip (format nil "~D cases past U+FFFF: json-backend-jzon cuts their expected text on this Lisp (json-protocol#43)" skipped)))
     (ok (null bad) (format nil "~A: ~D of ~D agree; first bad: ~S"
-                           file (- count (length bad) skipped) count (first bad)))))
+                           file (- count (length bad)) count (first bad)))))
