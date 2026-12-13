@@ -15,7 +15,7 @@
   (let ((table (make-hash-table :test 'equal)))
     (dolist (row +html-named-character-reference-table+ table)
       (setf (gethash (first row) table)
-            (map 'string #'code-char (rest row))))))
+            (apply #'concatenate 'string (mapcar #'code-point-string (rest row)))))))
 
 (defparameter +html-longest-reference-name+
   (reduce #'max +html-named-character-reference-table+
@@ -68,7 +68,7 @@ windows-1252.")
      (%html-issue :control-character-reference start)
      (let ((replacement (cdr (assoc code +html-numeric-replacements+))))
        (when replacement (setf code replacement)))))
-  (string (code-char code)))
+  (code-point-string code))
 
 (defun %html-numeric-reference (string start end)
   "At \"&#\" (START at \"&\"): (values STRING NEXT) or NIL."

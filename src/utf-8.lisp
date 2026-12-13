@@ -140,7 +140,7 @@
                          (%utf-8-step b code needed seen lower upper)
                        (cond ((null result))
                              ((eql result -1) (bad))
-                             (t (put (code-char result))))
+                             (t (%with-code-point-units (unit result) (put (code-char unit)))))
                        (unless reprocess (incf i))))))
       (when (and final (plusp needed))
         (setf code 0 needed 0 seen 0 lower #x80 upper #xBF)

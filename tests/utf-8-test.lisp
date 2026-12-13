@@ -74,9 +74,10 @@
     (ok (null bad) (format nil "cuts that decode differently: ~S" (subseq bad 0 (min 5 (length bad)))))))
 
 (deftest-parametrize utf-8-sequence-cuts
-    ((char) :ids ("2-byte" "3-byte" "4-byte" "U+10FFFF")
-     ((code-char #xE9)) ((code-char #x20AC)) ((code-char #x1F600)) ((code-char #x10FFFF)))
-  (let* ((text (format nil "<~C>" char))
+    ((piece) :ids ("2-byte" "3-byte" "4-byte" "U+10FFFF")
+     ((code-point-string #xE9)) ((code-point-string #x20AC))
+     ((code-point-string #x1F600)) ((code-point-string #x10FFFF)))
+  (let* ((text (format nil "<~A>" piece))
          (v (encode text)))
     (loop for cut from 1 below (1- (length v))
           do (let ((decoder (make-utf-8-decoder)))
@@ -146,7 +147,7 @@
     (ok (equal '(#xFFFD) (run '(#xF0 #x9F #x98))) "flush: one U+FFFD")
     (let ((bad '()))
       (dolist (c (utf-8-cases))
-        (unless (string= (second c) (map 'string #'code-char (run (coerce (first c) 'list))))
+        (unless (string= (second c) (apply #'concatenate 'string (mapcar #'code-point-string (run (coerce (first c) 'list)))))
           (push (first c) bad)))
       (ok (null bad) (format nil "byte steps that differ: ~S" (subseq bad 0 (min 5 (length bad))))))))
 
@@ -166,7 +167,9 @@
   ;; strict decoder on valid input.
   (let* ((text (with-output-to-string (s)
                  (dotimes (i 5000)
-                   (write-string "line é € 😀 " s)
+                   (write-string "line é € " s)
+                   (write-string (code-point-string #x1F600) s)
+                   (write-char #\Space s)
                    (write-char (code-char (+ 32 (mod i 90))) s))))
          (v (encode text)))
     (ok (string= text (decode-utf-8-lenient v)))

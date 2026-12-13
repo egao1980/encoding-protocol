@@ -160,38 +160,51 @@
                      (funcall emit code (setf i next))))))))
 
 (defun multibyte-encode (charset get start end buffer emit char-done)
-  "ASCII below #x80, else the table, else ENCODE-EXTRA."
+  "ASCII below #x80, else the table, else ENCODE-EXTRA. Where strings hold
+   UTF-16 (ABCL, #37) a surrogate pair is the one code point it stands for."
   (declare (function get emit) (fixnum start end))
   (let ((table (multibyte-charset-table charset))
-        (extra (multibyte-charset-encode-extra charset)))
-    (loop for i fixnum from start below end
-          for code = (funcall get i)
-          do (if (< code #x80)
-                 (funcall emit code)
-                 (let ((packed (code-table-encoding table code)))
-                   (cond
-                     (packed (%emit-packed packed emit))
-                     ((and extra (not (gethash code (code-table-encode table)))
-                           (funcall extra charset code emit)))
-                     (t (funcall emit (%encode-failure
-                                       code (multibyte-charset-name charset)
-                                       buffer i))))))
-             (when char-done (funcall (the function char-done) (1+ i))))))
+        (extra (multibyte-charset-encode-extra charset))
+        (i start))
+    (declare (fixnum i))
+    (loop while (< i end)
+          do (let ((code (funcall get i))
+                   (next (1+ i)))
+               (declare (fixnum next))
+               (when (and +utf-16-strings+ (%high-surrogate-p code) (< next end)
+                          (%low-surrogate-p (funcall get next)))
+                 (setf code (%combine-surrogates code (funcall get next))
+                       next (1+ next)))
+               (if (< code #x80)
+                   (funcall emit code)
+                   (let ((packed (code-table-encoding table code)))
+                     (cond
+                       (packed (%emit-packed packed emit))
+                       ((and extra (not (gethash code (code-table-encode table)))
+                             (funcall extra charset code emit)))
+                       (t (funcall emit (%encode-failure
+                                         code (multibyte-charset-name charset)
+                                         buffer i))))))
+               (setf i next)
+               (when char-done (funcall (the function char-done) next))))))
 
 ;;; Babel mapping templates. Babel calls the factories with its accessor
 ;;; macros and sequence types when it instantiates concrete mappings.
 
 (defun %decoder-template (decoder charset getter src-type setter dest-type)
+  ;; A code point past U+FFFF is two characters where strings hold UTF-16
+  ;; (ABCL, #37): its surrogate pair.
   `(lambda (src start end dest d-start)
      (declare (type ,src-type src) (type ,dest-type dest)
               (fixnum start end d-start))
      (let ((di d-start))
        (declare (fixnum di))
        (,decoder ,charset (lambda (i) (,getter src i)) start end src
-                 (lambda (code next)
-                   (declare (ignore next))
-                   (,setter code dest di)
-                   (incf di)))
+        (lambda (code next)
+          (declare (ignore next))
+          (%with-code-point-units (unit code)
+            (,setter unit dest di)
+            (incf di))))
        (the fixnum (- di d-start)))))
 
 (defun %code-point-counter-template (decoder charset getter type)
@@ -202,8 +215,8 @@
        (block counting
          (,decoder ,charset (lambda (i) (,getter seq i)) start end seq
                    (lambda (code next)
-                     (declare (ignore code))
-                     (incf count)
+                     (declare (ignorable code))
+                     (incf count (if (and +utf-16-strings+ (>= code #x10000)) 2 1))
                      (setf stop next)
                      (when (and (plusp max) (>= count max))
                        (return-from counting))))

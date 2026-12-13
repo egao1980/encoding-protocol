@@ -9,7 +9,7 @@
      ("a b/c" "/" "a%20b/c")
      ("é" "" "%C3%A9")
      ("ж/日本" "/" "%D0%B6/%E6%97%A5%E6%9C%AC")
-     ("😀" "" "%F0%9F%98%80")
+     ((code-point-string #x1F600) "" "%F0%9F%98%80")
      ("*+=&" "" "%2A%2B%3D%26"))
   (ok (string= expected (percent-encode input :safe safe))))
 
@@ -18,7 +18,8 @@
   (ok (string= "a+b" (percent-encode "a b" :space-as-plus t))))
 
 (deftest percent-roundtrip
-  (dolist (s '("" "plain" "a b/c?d=e&f" "é ж 日本 😀" "%"))
+  (dolist (s (list "" "plain" "a b/c?d=e&f"
+                   (concatenate 'string "é ж 日本 " (code-point-string #x1F600)) "%"))
     (ok (string= s (percent-decode (percent-encode s))))))
 
 (deftest percent-decode-cases
@@ -52,9 +53,12 @@
   (ok (signals (percent-decode input) 'encoding-decode-error)))
 
 (deftest strict-utf-8-decode
-  (ok (string= "é😀" (decode (utf8 "é😀") :strict t)))
-  (ok (string= "é😀" (decode-utf-8-strict (utf8 "é😀"))))
-  (ok (string= (string (code-char #x10FFFF))
+  ;; Non-BMP text built with CODE-POINT-STRING: ABCL reads a 4-octet UTF-8
+  ;; sequence in a source file as "?" and three U+FFFD.
+  (let ((s (concatenate 'string "é" (code-point-string #x1F600))))
+    (ok (string= s (decode (utf8 s) :strict t)))
+    (ok (string= s (decode-utf-8-strict (utf8 s)))))
+  (ok (string= (code-point-string #x10FFFF)
                (decode-utf-8-strict (coerce #(#xF4 #x8F #xBF #xBF) '(vector (unsigned-byte 8))))))
   (ok (signals (decode (coerce #(#xC0 #xAF) '(vector (unsigned-byte 8))) :strict t)
                'encoding-decode-error)))

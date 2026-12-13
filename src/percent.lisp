@@ -101,7 +101,7 @@
                                                     "overlong, surrogate or out-of-range sequence"
                                                     "bad continuation byte")))
                                 (setf code (logior (ash code 6) (logand b #x3F))))
-                       (write-char (code-char code) out))
+                       (%with-code-point-units (unit code) (write-char (code-char unit) out)))
                      (incf i len))))))))
 
 (defun percent-decode (string &key (plus-as-space nil))

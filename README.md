@@ -32,7 +32,21 @@ Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.c
 (encode #(61) :encoding :quoted-printable)    ; "=3D"
 ```
 
-On ABCL, `:utf-8`, `:latin-1` and `:ascii` text goes through `java.nio.charset` (15 MB in well under a second; Babel took ~70 s there). Strings with a surrogate pair encode as one 4-octet UTF-8 sequence. Input Java rejects (a lone surrogate, an unmappable character, ill-formed octets) falls back to Babel, so errors and conditions are the same as on other Lisps.
+On ABCL, `:utf-8`, `:latin-1`, `:ascii` and UTF-16 / UTF-32 (BOM, LE, BE) text goes through `java.nio.charset` (15 MB in well under a second; Babel took ~70 s there). Strings with a surrogate pair encode as one 4-octet UTF-8 sequence. Input Java rejects (a lone surrogate, an unmappable character, ill-formed octets) falls back to Babel, so errors and conditions are the same as on other Lisps.
+
+### Code points past U+FFFF (0.12.0)
+
+ABCL's `char-code-limit` is `#x10000`, so U+1F600 cannot be one character there. ABCL strings hold it as Java does: a UTF-16 surrogate pair of two characters. Every codec here follows that on ABCL: UTF-8/16/32, GB18030, the UTF-8 decoders (`decode-utf-8-strict`, lenient, incremental), `percent-decode` and HTML character references (`&#x1F600;`, `&Afr;`) decode such a code point to its pair, and encode the pair back to the same octets. Nothing is cut to 16 bits. SBCL, CCL and ECL give one character, as before.
+
+```lisp
+(code-point-string #x1F600)                   ; 1 character, or 2 on ABCL
+(string-code-points (decode (coerce #(#xF0 #x9F #x98 #x80) '(vector (unsigned-byte 8)))))  ; (#x1F600)
+```
+
+- Portable code builds such text with `code-point-string` (not `code-char`) and walks it with `string-code-points` (not `char-code`). `length` counts the pair as 2 on ABCL.
+- ABCL 1.9.2 reads a 4-octet UTF-8 sequence in a source file as `?` and three U+FFFD: write non-BMP literals as `#.(code-point-string …)`.
+- A lone surrogate, or a BMP-only charset (Shift_JIS, Big5, …) given a pair, fails as on other Lisps; the error names the surrogate.
+- Under `babel-encodings:*suppress-character-coding-errors*`, ill-formed input to the fast-path charsets decodes with Java's U+FFFD replacement.
 
 `:pad t` (default) is RFC-canonical. Decode ignores `SP` / `HT` / `CR` / `LF` unless `:strict t`. Invalid alphabet characters signal `encoding-decode-error` with `continue` (skip) and `use-value` (alphabet index).
 

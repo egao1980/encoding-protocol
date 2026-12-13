@@ -26,7 +26,7 @@
         (error "no fixture ~A in ~A" codec file))))
 
 (defun cps-string (cps)
-  (map 'string #'code-char cps))
+  (apply #'concatenate 'string (mapcar #'code-point-string cps)))
 
 (defun encodes-p (text name)
   "Octets of TEXT in NAME, or :ERROR on ENCODING-TRANSCODE-ERROR."
@@ -70,7 +70,7 @@
       '(76 97 98 100 105 101 110 32 112 97 115 97 117 108 101 32 224 232 230 235))
      ("windows-1258" "Xin chào đ ₫ Ơ"
       '(88 105 110 32 99 104 224 111 32 240 32 254 32 213))
-     ("gb18030" "中文测试€ 😀 ABC"
+     ("gb18030" (concatenate 'string "中文测试€ " (code-point-string #x1F600) " ABC")
       '(214 208 206 196 178 226 202 212 162 227 32 148 57 252 54 32 65 66 67))
      ("gb18030" "ḿ·ก" '(129 53 244 55 161 164 129 50 206 57))
      ("cp866" "Привет, мир! ░▒▓"
