@@ -119,6 +119,8 @@
            #:qpack-decoder-receive
            #:qpack-decode-field-section
            #:qpack-decoder-cancel-stream
-           #:qpack-decoder-take-instructions))
+           #:qpack-decoder-take-instructions
+           #:code-point-string
+           #:string-code-points))
 
 (in-package #:encoding-protocol)
