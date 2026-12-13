@@ -80,7 +80,8 @@
 (defun %as-octets (value)
   (etypecase value
     ((vector (unsigned-byte 8)) value)
-    (string (babel:string-to-octets value :encoding :utf-8))
+    (string (or (%host-string-to-octets value :utf-8)
+                (babel:string-to-octets value :encoding :utf-8)))
     (vector
      (if (and (not (stringp value))
               (every (lambda (b) (typep b '(unsigned-byte 8))) value))
@@ -91,7 +92,8 @@
   (etypecase source
     (string source)
     ((vector (unsigned-byte 8))
-     (babel:octets-to-string source :encoding :ascii))
+     (or (%host-octets-to-string source :ascii)
+         (babel:octets-to-string source :encoding :ascii)))
     (vector
      (babel:octets-to-string (coerce source '(vector (unsigned-byte 8)))
                              :encoding :ascii))

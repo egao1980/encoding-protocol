@@ -32,6 +32,8 @@ Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.c
 (encode #(61) :encoding :quoted-printable)    ; "=3D"
 ```
 
+On ABCL, `:utf-8`, `:latin-1` and `:ascii` text goes through `java.nio.charset` (15 MB in well under a second; Babel took ~70 s there). Strings with a surrogate pair encode as one 4-octet UTF-8 sequence. Input Java rejects (a lone surrogate, an unmappable character, ill-formed octets) falls back to Babel, so errors and conditions are the same as on other Lisps.
+
 `:pad t` (default) is RFC-canonical. Decode ignores `SP` / `HT` / `CR` / `LF` unless `:strict t`. Invalid alphabet characters signal `encoding-decode-error` with `continue` (skip) and `use-value` (alphabet index).
 
 ## Base16 (0.9.0)
