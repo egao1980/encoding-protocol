@@ -11,7 +11,7 @@
 ;;; threads keep reading complete tables, and a failed load leaves Babel as it
 ;;; was.
 
-(defvar *charset-load-lock* (bt2:make-recursive-lock :name "encoding-protocol charset loading")
+(defvar *charset-load-lock* (stack-concurrency:make-recursive-lock :name "encoding-protocol charset loading")
   "Held while a charset system loads: one load at a time in the image.")
 
 (defvar *charset-systems-loaded* '()
@@ -107,7 +107,7 @@
 (defun %load-charset-system (system)
   "Load charset SYSTEM unless this image already did. NIL, or the condition
    from a load that failed."
-  (bt2:with-recursive-lock-held (*charset-load-lock*)
+  (stack-concurrency:with-lock (*charset-load-lock*)
     (cond
       ((member system *charset-systems-loaded* :test #'string=) nil)
       ((member system *charset-systems-loading* :test #'string=)
