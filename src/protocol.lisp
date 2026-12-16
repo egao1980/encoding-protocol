@@ -449,13 +449,14 @@
        (decode-html (%as-html-string source) :attribute (eq enc :html-attribute)))
       (t (%decode-transfer source enc pad pad-p strict strict-p)))))
 
-(defun encode-to-octets (value &key encoding (pad t pad-p) columns)
+(defun encode-to-octets (value &key encoding (pad t pad-p) (columns nil columns-p))
+  "Return ENCODE's octets unchanged or convert its string result to UTF-8."
   (let ((encoded (apply #'encode value :encoding encoding
                         (append (when pad-p (list :pad pad))
-                                (when columns (list :columns columns))))))
-    (if (and (vectorp encoded) (not (stringp encoded)))
-        encoded
-        (encode encoded))))
+                                (when columns-p (list :columns columns))))))
+    (if (stringp encoded)
+        (encode encoded :encoding :utf-8)
+        encoded)))
 
 (defun decode-octets (octets &key encoding (pad t pad-p) (strict nil strict-p))
   (apply #'decode octets :encoding encoding

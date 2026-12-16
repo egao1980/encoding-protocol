@@ -194,6 +194,28 @@
     (ok (find #\= qp :test #'char=))
     (ok (equalp raw back))))
 
+(deftest encode-to-octets-defaults
+  ;; The default selects the first codec only (#42).
+  (let ((*encoding* :base64)
+        (*encoding-backend* nil))
+    (let ((wire (encode-to-octets "abc" :encoding :base64)))
+      (ok (typep wire '(vector (unsigned-byte 8))))
+      (ok (equalp #(89 87 74 106) wire))) ; YWJj
+    (ok (equalp #(89 87 74 106) (encode-to-octets "abc")))
+    (ok (equalp #(233) (encode-to-octets "é" :encoding :latin-1))))
+  (let ((*encoding-backend* (make-encoding-backend :encoding :latin-1)))
+    (ok (equalp #(195 169) (encode-to-octets "é" :encoding :html)))))
+
+(deftest encode-to-octets-quoted-printable-columns
+  (let ((text (make-string 90 :initial-element #\A)))
+    (ok (equalp (encode (encode text :encoding :quoted-printable) :encoding :ascii)
+                (encode-to-octets text :encoding :quoted-printable)))
+    (ok (equalp (encode text :encoding :ascii)
+                (encode-to-octets text :encoding :quoted-printable :columns nil)))
+    (ok (equalp (encode (encode text :encoding :quoted-printable :columns 20)
+                        :encoding :ascii)
+                (encode-to-octets text :encoding :quoted-printable :columns 20)))))
+
 (deftest invalid-char-restarts
   (ok (signals (decode "Zg?=" :encoding :base64) 'encoding-decode-error))
   (let ((out (handler-bind ((encoding-decode-error

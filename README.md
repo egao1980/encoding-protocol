@@ -32,6 +32,8 @@ Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.c
 (encode #(61) :encoding :quoted-printable)    ; "=3D"
 ```
 
+`encode-to-octets` returns byte results unchanged and converts string results to UTF-8. For example, `(encode-to-octets "abc" :encoding :base64)` returns `#(89 87 74 106)`, the bytes for `YWJj`. For quoted-printable, omit `:columns` for the default width of 76 or pass `:columns nil` to disable wrapping.
+
 On ABCL, `:utf-8`, `:latin-1`, `:ascii` and UTF-16 / UTF-32 (BOM, LE, BE) text goes through `java.nio.charset` (15 MB in well under a second; Babel took ~70 s there). Strings with a surrogate pair encode as one 4-octet UTF-8 sequence. Input Java rejects (a lone surrogate, an unmappable character, ill-formed octets) falls back to Babel, so errors and conditions are the same as on other Lisps.
 
 ### Code points past U+FFFF (0.12.0)
