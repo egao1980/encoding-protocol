@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.12.1"
+  :version "0.12.2"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -93,7 +93,7 @@
 (defsystem "encoding-protocol/tests"
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
                "encoding-protocol/hpack" "encoding-protocol/qpack"
-               "serdes-protocol" "process-protocol" "process-backend-uiop" "rove"
+               "serdes-protocol" "sexp-protocol" "process-protocol" "process-backend-uiop" "rove"
                ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
                ;; 0.3.4 decodes surrogate pairs past plane 1 right (json-protocol#37),
                ;; as the pair of characters on ABCL (json-protocol#43).

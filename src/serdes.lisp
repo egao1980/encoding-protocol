@@ -19,13 +19,17 @@
                  :pad (encoding-backend-pad backend)
                  :strict (encoding-backend-strict backend)))
 
+(defclass rfc4648-input-stream (serdes-protocol:serdes-character-input-stream) ())
+
+(defclass rfc4648-output-stream (serdes-protocol:serdes-character-output-stream) ())
+
 (defmethod serdes-protocol:backend-make-input-stream ((backend rfc4648-serdes-backend)
                                                       underlying
                                                       &key (element-type 'character))
   (unless (subtypep element-type 'character)
     (error 'encoding-error
            :message (format nil "RFC 4648 streams are character, got ~S" element-type)))
-  (make-instance 'serdes-protocol:serdes-character-input-stream
+  (make-instance 'rfc4648-input-stream
                  :underlying underlying
                  :backend backend))
 
@@ -35,28 +39,17 @@
   (unless (subtypep element-type 'character)
     (error 'encoding-error
            :message (format nil "RFC 4648 streams are character, got ~S" element-type)))
-  (make-instance 'serdes-protocol:serdes-character-output-stream
+  (make-instance 'rfc4648-output-stream
                  :underlying underlying
                  :backend backend))
 
-(defmethod serdes-protocol:stream-encode-value
-    ((stream serdes-protocol:serdes-character-output-stream) value &key)
-  (let ((backend (serdes-protocol:stream-backend stream)))
-    (unless (typep backend 'rfc4648-serdes-backend)
-      (error 'encoding-encode-error :message "stream backend is not RFC 4648"))
-    (encode value :encoding (encoding-backend-encoding backend)
-                  :pad (encoding-backend-pad backend)
-                  :stream (serdes-protocol:underlying-stream stream))))
+(defmethod serdes-protocol:stream-encode-value ((stream rfc4648-output-stream) value &key)
+  (serdes-protocol:backend-encode (serdes-protocol:stream-backend stream) value
+                                  :stream (serdes-protocol:underlying-stream stream)))
 
-(defmethod serdes-protocol:stream-decode-value
-    ((stream serdes-protocol:serdes-character-input-stream) &key)
-  (let ((backend (serdes-protocol:stream-backend stream)))
-    (unless (typep backend 'rfc4648-serdes-backend)
-      (error 'encoding-decode-error :message "stream backend is not RFC 4648"))
-    (decode (serdes-protocol:underlying-stream stream)
-            :encoding (encoding-backend-encoding backend)
-            :pad (encoding-backend-pad backend)
-            :strict (encoding-backend-strict backend))))
+(defmethod serdes-protocol:stream-decode-value ((stream rfc4648-input-stream) &key)
+  (serdes-protocol:backend-decode (serdes-protocol:stream-backend stream)
+                                  (serdes-protocol:underlying-stream stream)))
 
 (defun use-rfc4648-serdes-backend (&key (encoding :base64) (pad t) strict)
   (let ((backend (make-rfc4648-serdes-backend :encoding encoding :pad pad :strict strict)))

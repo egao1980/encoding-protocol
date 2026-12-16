@@ -12,6 +12,27 @@
     (ok (string= "Zm9vYmFy" text))
     (ok (equalp octets back))))
 
+(deftest serdes-stream-coexistence
+  ;; The adapter writes raw Base64. Other formats keep their own framing.
+  (flet ((write-values (format &rest values)
+           (with-output-to-string (raw)
+             (let ((out (serdes-protocol:make-output-stream raw :format format)))
+               (dolist (value values)
+                 (serdes-protocol:stream-encode-value out value)))))
+         (input (format text)
+           (serdes-protocol:make-input-stream (make-string-input-stream text)
+                                              :format format)))
+    (let ((octets (utf8 "abc")))
+      (ok (string= "YWJj" (write-values :base64 octets)))
+      (ok (equalp octets (serdes-protocol:stream-decode-value (input :base64 "YWJj")))))
+    (dolist (format '(:json :sexp))
+      (let* ((text (format nil "1~%2~%"))
+             (in (input format text)))
+        (ok (string= text (write-values format 1 2)))
+        (ok (eql 1 (serdes-protocol:stream-decode-value in)))
+        (ok (eql 2 (serdes-protocol:stream-decode-value in)))
+        (ok (eq :eof (serdes-protocol:stream-decode-value in)))))))
+
 (deftest serdes-base32-roundtrip
   (let* ((octets (utf8 "foo"))
          (text (serdes-protocol:encode octets :format :base32)))
