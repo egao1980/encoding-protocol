@@ -170,12 +170,12 @@
      ("(let* ((start nil)
               (text (map 'string #'code-char '(20013 25991)))
               (threads (loop repeat 4
-                             collect (bt2:make-thread
+                             collect (stack-concurrency:make-thread
                                       (lambda ()
-                                        (loop until start do (bt2:thread-yield))
+                                        (loop until start do (stack-concurrency:thread-yield))
                                         (coerce (encode text :encoding \"big5\") 'list))))))
          (setf start t)
-         (list (mapcar #'bt2:join-thread threads) *charset-systems-loaded*))"
+         (list (mapcar #'stack-concurrency:join-thread threads) *charset-systems-loaded*))"
       (quote
        (((164 164 164 229) (164 164 164 229) (164 164 164 229) (164 164 164 229))
         ("encoding-protocol/big5"))))

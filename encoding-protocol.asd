@@ -1,9 +1,9 @@
 (defsystem "encoding-protocol"
-  :version "0.12.2"
+  :version "0.12.3"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("babel" "alexandria" "bordeaux-threads")
+  :depends-on ("babel" "alexandria" (:version "concurrency-protocol" "0.1.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")
