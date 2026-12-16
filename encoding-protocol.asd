@@ -93,7 +93,7 @@
 (defsystem "encoding-protocol/tests"
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
                "encoding-protocol/hpack" "encoding-protocol/qpack"
-               "serdes-protocol" "process-protocol" "process-backend-uiop" "rove"
+               "serdes-protocol" "sexp-protocol" "process-protocol" "process-backend-uiop" "rove"
                ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
                ;; 0.3.4 decodes surrogate pairs past plane 1 right (json-protocol#37),
                ;; as the pair of characters on ABCL (json-protocol#43).
