@@ -195,7 +195,7 @@
         ("encoding-protocol/iso-2022-jp" "encoding-protocol/big5"
          "encoding-protocol/euc-kr" "encoding-protocol/gb18030")
         (t t t t)
-        :no-such-charset)))
+        "NO-SUCH-CHARSET")))
      ;; The umbrella system still provides every charset, with no on-demand load.
      ("(let ((*standard-output* (make-broadcast-stream)))
          (asdf:load-system \"encoding-protocol/cjk\")

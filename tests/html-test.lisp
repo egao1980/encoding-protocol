@@ -141,6 +141,34 @@ signalled, in order."
   (ok (string= "&quot;'" (encode-html "\"'" :attribute t :quotes t))
       "QUOTES is for text mode; :attribute keeps its rules"))
 
+(deftest html-encode-quotes-entity
+  ;; #52: mustache/spec spells " as &quot;, mustache.js ' as &#39;.
+  (ok (string= "&amp;&lt;&gt;&quot;&#39;" (encode-html "&<>\"'" :quotes :entity)))
+  (ok (string= "&quot;" (with-output-to-string (s)
+                          (ok (null (encode-html "\"" :quotes :entity :stream s))))))
+  (ok (string= "&amp;&lt;&gt;&#34;&#39;" (encode-html "&<>\"'" :quotes t))
+      "T keeps markupsafe's spelling")
+  (ok (string= "&quot;'" (encode-html "\"'" :attribute t :quotes :entity))
+      "QUOTES is for text mode; :attribute keeps its rules"))
+
+(deftest-parametrize html-long-numeric-reference-linear
+    ;; #49: one reference of a million digits, decimal and hex.
+    ((prefix digit)
+     :ids ("decimal" "hex")
+     ("&#" #\9)
+     ("&#x" #\f))
+  (let ((string (concatenate 'string prefix
+                             (make-string 1000000 :initial-element digit) ";x"))
+        (start (get-internal-real-time))
+        (codes '()))
+    (let ((decoded (handler-bind ((html-parse-issue
+                                    (lambda (c) (push (html-parse-issue-code c) codes))))
+                     (decode-html string))))
+      (ok (< (- (get-internal-real-time) start) internal-time-units-per-second)
+          "within one second")
+      (ok (string= (coerce (list (code-char #xFFFD) #\x) 'string) decoded))
+      (ok (equal '(:character-reference-outside-unicode-range) codes)))))
+
 (deftest html-encode-stream
   (ok (string= "x&lt;y" (with-output-to-string (s)
                           (ok (null (encode-html "x<y" :stream s))))))

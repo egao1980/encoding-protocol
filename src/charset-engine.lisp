@@ -262,40 +262,40 @@
    ENCODER functions. Evaluated at compile time too, so REGISTER-BABEL-CHARSETS
    later in the same file sees it."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (babel-encodings::define-character-encoding ,name ,documentation
-       :aliases ',aliases
-       :max-units-per-char ,max-units-per-char
-       :literal-char-code-limit ,literal-char-code-limit)
+     (%babel-define-character-encoding ,name ,documentation
+                                       :aliases ',aliases
+                                       :max-units-per-char ,max-units-per-char
+                                       :literal-char-code-limit ,literal-char-code-limit)
      (%hide-from-babel-list ,name)
-     (babel-encodings::define-decoder ,name (getter src-type setter dest-type)
+     (%babel-define-decoder ,name (getter src-type setter dest-type)
        (%decoder-template ',decoder ',charset getter src-type setter dest-type))
-     (babel-encodings::define-code-point-counter ,name (getter type)
+     (%babel-define-code-point-counter ,name (getter type)
        (%code-point-counter-template ',decoder ',charset getter type))
-     (babel-encodings::define-encoder ,name (getter src-type setter dest-type)
+     (%babel-define-encoder ,name (getter src-type setter dest-type)
        (%encoder-template ',encoder ',charset getter src-type setter dest-type))
-     (babel-encodings::define-octet-counter ,name (getter type)
+     (%babel-define-octet-counter ,name (getter type)
        (%octet-counter-template ',encoder ',charset getter type))))
 
 (defmacro define-single-byte-charset (name table (&key aliases documentation))
   "Define Babel encoding NAME: ASCII below #x80, TABLE (a CODE-TABLE variable)
    above, with Babel's unibyte coder macros."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (babel-encodings::define-character-encoding ,name ,documentation
-       :aliases ',aliases
-       :literal-char-code-limit #x80)
+     (%babel-define-character-encoding ,name ,documentation
+                                       :aliases ',aliases
+                                       :literal-char-code-limit #x80)
      (%hide-from-babel-list ,name)
-     (babel-encodings::define-unibyte-decoder ,name (octet)
+     (%babel-define-unibyte-decoder ,name (octet)
        (if (< octet #x80)
            octet
            (let ((code (aref (code-table-data ,table) (- octet #x80))))
              (if (zerop code)
-                 (babel-encodings::handle-error)
+                 (%babel-handle-error)
                  code))))
-     (babel-encodings::define-unibyte-encoder ,name (code)
+     (%babel-define-unibyte-encoder ,name (code)
        (if (< code #x80)
            code
            (or (code-table-encoding ,table code)
-               (babel-encodings::handle-error))))))
+               (%babel-handle-error))))))
 
 ;;; Accessors for INSTANTIATE-CONCRETE-MAPPINGS (Babel's own are internal).
 
@@ -317,11 +317,11 @@
 
 (defmacro register-babel-charsets (&rest names)
   "Instantiate Babel's concrete mappings for the encodings NAMES and add them to
-   the tables Babel's string functions use (BABEL::*STRING-VECTOR-MAPPINGS*, and
+   the tables Babel's string functions use (%BABEL-STRING-VECTOR-MAPPINGS, and
    on SBCL the simple-base-string encoders)."
   `(progn
      (%add-babel-mappings
-      babel::*string-vector-mappings*
+      (%babel-string-vector-mappings)
       (babel-encodings:instantiate-concrete-mappings
        :encodings ,names
        :octet-seq-getter %ub-get
@@ -332,7 +332,7 @@
        :code-point-seq-type babel:simple-unicode-string))
      #+sbcl
      (%add-babel-mappings
-      babel::*simple-base-string-vector-mappings*
+      (%babel-simple-base-string-vector-mappings)
       (babel-encodings:instantiate-concrete-mappings
        :encodings ,names
        :instantiate-decoders nil

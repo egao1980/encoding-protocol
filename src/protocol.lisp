@@ -121,17 +121,14 @@
 
 (defun %hide-from-babel-list (name)
   "Register NAME as private (see *PRIVATE-BABEL-ENCODINGS*). Called right
-   after each BABEL-ENCODINGS::DEFINE-CHARACTER-ENCODING of ours."
+   after each %BABEL-DEFINE-CHARACTER-ENCODING of ours."
   (pushnew name *private-babel-encodings*)
-  (setf babel-encodings::*supported-character-encodings*
-        (remove name babel-encodings::*supported-character-encodings*))
-  name)
+  (%babel-unlist-encoding name))
 
 (defun %hide-abstract-mappings (names)
-  "Remove NAMES' abstract mappings from Babel's *ABSTRACT-MAPPINGS* (see
-   REGISTER-BABEL-CHARSETS)."
+  "Remove NAMES' abstract mappings from Babel (see REGISTER-BABEL-CHARSETS)."
   (dolist (name names names)
-    (remhash name babel-encodings::*abstract-mappings*)))
+    (%babel-remove-abstract-mapping name)))
 
 (defun %babel-and-private-encodings ()
   (append (babel-encodings:list-character-encodings) *private-babel-encodings*))
@@ -167,19 +164,21 @@
   (let ((system (cdr (assoc encoding *optional-charsets*))))
     (and system (not (%babel-encoding-p encoding)) system)))
 
-(defun %normalize-name (encoding &optional (intern t))
+(defun %normalize-name (encoding &optional (keep-unknown t))
   "Canonical keyword for ENCODING, loading nothing (see NORMALIZE-ENCODING).
-   A name that is neither an alias nor a Babel name is interned as a keyword,
-   or, when INTERN is NIL, gives NIL."
+   A name that is neither an alias nor a Babel name gives, with KEEP-UNKNOWN,
+   its keyword when that symbol already exists, else the name upcased and
+   trimmed as a string; never a new symbol, since names come from untrusted
+   input (#50). With KEEP-UNKNOWN NIL it gives NIL."
   (flet ((resolve (name)
            (let ((key (%encoding-key name)))
              (or (gethash key *encoding-aliases*)
                  (and (string/= key "") (gethash key (%babel-encoding-names)))
-                 (and intern
-                      (intern (string-upcase (string-trim '(#\Space #\Tab) name))
-                              :keyword))))))
+                 (and keep-unknown
+                      (let ((name (string-upcase (string-trim '(#\Space #\Tab) name))))
+                        (or (find-symbol name :keyword) name)))))))
     (etypecase encoding
-      (null (and intern :utf-8))
+      (null (and keep-unknown :utf-8))
       (string (resolve encoding))
       (symbol (resolve (symbol-name encoding))))))
 
@@ -188,7 +187,10 @@
    Names match case-insensitively and ignore punctuation, so \"Shift_JIS\",
    \"shift-jis\" and :SJIS are one name. Charset aliases resolve to the Babel
    encoding (\"shift_jis\" → :CP932, \"gb2312\" → :GBK). An unknown name comes
-   back as a keyword; ENCODE / DECODE signal ENCODING-UNKNOWN-ENCODING for it.
+   back as its keyword when that symbol already exists, else as the name
+   upcased and trimmed, a string: no symbol is interned, so ENCODING may come
+   from untrusted input (0.13.0; before, a new keyword). ENCODE / DECODE
+   signal ENCODING-UNKNOWN-ENCODING for it, carrying that value.
    A charset defined by an ASDF system that is not loaded (\"big5\" →
    encoding-protocol/big5) is loaded now when *AUTO-LOAD-CHARSETS* is true.
    Second value: that system when it is still not loaded (*AUTO-LOAD-CHARSETS*

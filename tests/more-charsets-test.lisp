@@ -266,7 +266,7 @@
     (dolist (name encoding-protocol::*private-babel-encodings*)
       (ok (not (member name listed)) (format nil "~(~a~) not enumerated" name))
       (ok (babel-encodings:get-character-encoding name) (format nil "~(~a~) still resolves" name))))
-  (let ((abstract (alexandria:hash-table-keys babel-encodings::*abstract-mappings*)))
+  (let ((abstract (encoding-protocol::%babel-abstract-mapping-names)))
     (dolist (name encoding-protocol::*private-babel-encodings*)
       (ok (not (member name abstract))
           (format nil "~(~a~) has no abstract mapping (INSTANTIATE-CONCRETE-MAPPINGS default)" name))))

@@ -34,6 +34,8 @@ Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.c
 
 `encode-to-octets` returns byte results unchanged and converts string results to UTF-8. For example, `(encode-to-octets "abc" :encoding :base64)` returns `#(89 87 74 106)`, the bytes for `YWJj`. For quoted-printable, omit `:columns` for the default width of 76 or pass `:columns nil` to disable wrapping.
 
+Decoding reads octet input one character per octet (0.13.0): an octet over `#x7F` in Base16/32/64 is an invalid character (`encoding-decode-error`, with the usual `continue` / `use-value` restarts), and every failure of a transfer decoder is an `encoding-error`. Quoted-printable follows RFC 2045 §6.7: 8-bit octets pass through, space and tab at the end of a line are deleted, `=` followed by blanks and a line break (or by blanks and the end of the input) is a soft line break, and `=` not followed by two hex digits signals `encoding-decode-error` with a `continue` restart that keeps the `=`. `tests/fixtures/quoted-printable.sexp` (`tools/gen-qp-fixtures.py`) holds the RFC answers beside Python's `quopri` (12 of 20 agree), `binascii.a2b_qp` (12 of 20) and Java commons-codec (11 of 20).
+
 On ABCL, `:utf-8`, `:latin-1`, `:ascii` and UTF-16 / UTF-32 (BOM, LE, BE) text goes through `java.nio.charset` (15 MB in well under a second; Babel took ~70 s there). Strings with a surrogate pair encode as one 4-octet UTF-8 sequence. Input Java rejects (a lone surrogate, an unmappable character, ill-formed octets) falls back to Babel, so errors and conditions are the same as on other Lisps.
 
 ### Code points past U+FFFF (0.12.0)
@@ -126,7 +128,7 @@ For process output, terminals and other byte streams that may hold bad bytes or 
 | `:mac-roman` | `macintosh` `mac-roman` `macroman` `csmacintosh` |
 | `:tis-620` / `:cp874` | `tis-620` `tis620` `iso-ir-166` / `windows-874` `ms874` |
 
-`normalize-encoding` interns an unknown name as a keyword, so `encode` / `decode` can name it in `encoding-unknown-encoding`. For a name from untrusted input (a MIME `charset` parameter, an HTTP header) use `find-encoding` (0.6.0): the same canonical keyword, or `nil` when no encoding has that name, and it never interns a symbol. It loads an optional charset's system like `normalize-encoding`.
+`normalize-encoding` never interns (0.13.0): an unknown name comes back as its keyword when that symbol already exists, else as the upcased, trimmed string, and `encode` / `decode` name that value in `encoding-unknown-encoding`. Before 0.13.0 it interned a new keyword. To test whether a name is known (a MIME `charset` parameter, an HTTP header) use `find-encoding` (0.6.0): the same canonical keyword, or `nil` when no encoding has that name, and it never interns a symbol. It loads an optional charset's system like `normalize-encoding`.
 
 ```lisp
 (find-encoding "Shift_JIS")        ; => :CP932
@@ -207,7 +209,7 @@ All are `encoding-error`s:
 
 ## HTML character references (0.10.0)
 
-`decode` with `:encoding :html` reads character references by the WHATWG tokenizer rules: the full named table (2231 names, legacy names without `;` included, longest match first), decimal and hex, C1 controls remapped as windows-1252, out-of-range and surrogates to U+FFFD. `:html-attribute` uses the attribute-value rules: a legacy name followed by `=` or a letter or digit stays as written. `encode` is the escaping counterpart: `& < >` in text, `& " <` in a double-quoted attribute value. `(encode-html s :quotes t)` (0.11.0) also writes `"` and `'` as `&#34;` / `&#39;`: markupsafe's (Jinja's `|e`) output, safe in text and in a quoted attribute.
+`decode` with `:encoding :html` reads character references by the WHATWG tokenizer rules: the full named table (2231 names, legacy names without `;` included, longest match first), decimal and hex, C1 controls remapped as windows-1252, out-of-range and surrogates to U+FFFD. `:html-attribute` uses the attribute-value rules: a legacy name followed by `=` or a letter or digit stays as written. `encode` is the escaping counterpart: `& < >` in text, `& " <` in a double-quoted attribute value. `(encode-html s :quotes t)` (0.11.0) also writes `"` and `'` as `&#34;` / `&#39;`: markupsafe's (Jinja's `|e`) output, safe in text and in a quoted attribute. `:quotes :entity` (0.13.0) writes `&quot;` / `&#39;` instead, as mustache/spec and mustache.js do. A numeric reference of any length decodes in linear time (0.13.0).
 
 ```lisp
 (decode "a &amp; b &notin; &#x41;" :encoding :html)     ; "a & b ∉ A"

@@ -58,30 +58,64 @@
       (get-output-stream-string out))))
 
 (defun %decode-quoted-printable (text)
-  (let ((octets (make-array (length text) :element-type '(unsigned-byte 8)
-                            :fill-pointer 0))
-        (i 0)
-        (n (length text)))
-    (loop while (< i n)
-          do (let ((c (char text i)))
-               (cond
-                 ((char= c #\=)
-                  (let ((a (if (< (1+ i) n) (char text (1+ i)) nil))
-                        (b (if (< (+ i 2) n) (char text (+ i 2)) nil)))
-                    (cond
-                      ((and a (or (char= a #\Return) (char= a #\Newline)))
-                       (incf i (if (and (char= a #\Return) b (char= b #\Newline)) 3 2)))
-                      ((and a b (%hex-digit-p a) (%hex-digit-p b))
-                       (vector-push (%hex-byte a b) octets)
-                       (incf i 3))
-                      (t
-                       (error 'encoding-decode-error
-                              :character c
-                              :message "invalid quoted-printable escape")))))
-                 ((or (char= c #\Return) (char= c #\Newline))
-                  (vector-push (char-code c) octets)
-                  (incf i))
-                 (t
-                  (vector-push (char-code c) octets)
-                  (incf i)))))
-    (coerce octets '(vector (unsigned-byte 8)))))
+  "Octets of the quoted-printable TEXT (RFC 2045 section 6.7), in linear time.
+   Space and tab at the end of a line are deleted (rule 3); \"=\" followed by
+   blanks and a line break, or by blanks and the end of TEXT, is a soft line
+   break (rules 3, 5); other characters up to #xFF are their own octet, so
+   8-bit bytes pass through. \"=\" not followed by two hex digits signals
+   ENCODING-DECODE-ERROR with a CONTINUE restart that keeps the \"=\"; a
+   character over #xFF signals ENCODING-DECODE-ERROR."
+  (let* ((n (length text))
+         (octets (make-array n :element-type '(unsigned-byte 8) :fill-pointer 0))
+         (i 0))
+    (labels ((blank-p (c) (or (char= c #\Space) (char= c #\Tab)))
+             (blanks-end (from)
+               (or (position-if-not #'blank-p text :start from) n))
+             (line-break-p (j)
+               (and (< j n) (member (char text j) '(#\Return #\Newline))))
+             (after-line-break (j)
+               (if (and (char= (char text j) #\Return) (< (1+ j) n)
+                        (char= (char text (1+ j)) #\Newline))
+                   (+ j 2)
+                   (1+ j)))
+             (octet (c)
+               (let ((code (char-code c)))
+                 (if (< code 256)
+                     code
+                     (error 'encoding-decode-error
+                            :character c
+                            :message "quoted-printable text holds a character over #xFF")))))
+      (loop while (< i n)
+            do (let ((c (char text i)))
+                 (cond
+                   ((char= c #\=)
+                    (let ((j (blanks-end (1+ i))))
+                      (cond
+                        ((= j n) (setf i n))
+                        ((line-break-p j) (setf i (after-line-break j)))
+                        ((and (< (+ i 2) n)
+                              (%hex-digit-p (char text (1+ i)))
+                              (%hex-digit-p (char text (+ i 2))))
+                         (vector-push (%hex-byte (char text (1+ i)) (char text (+ i 2)))
+                                      octets)
+                         (incf i 3))
+                        (t
+                         (restart-case
+                             (error 'encoding-decode-error
+                                    :character c
+                                    :message "invalid quoted-printable escape")
+                           (continue ()
+                             :report "Keep the = as an octet"
+                             (vector-push 61 octets)
+                             (incf i)))))))
+                   ((blank-p c)
+                    (let ((j (blanks-end i)))
+                      (if (line-break-p j)
+                          (setf i j)
+                          (loop while (< i j)
+                                do (vector-push (char-code (char text i)) octets)
+                                   (incf i)))))
+                   (t
+                    (vector-push (octet c) octets)
+                    (incf i))))))
+    (coerce octets '(simple-array (unsigned-byte 8) (*)))))

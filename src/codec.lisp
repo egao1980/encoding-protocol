@@ -88,15 +88,25 @@
          (coerce value '(vector (unsigned-byte 8)))
          (error 'encoding-encode-error :message "cannot treat value as octets")))))
 
+(defun %octets-as-string (octets)
+  "OCTETS as a string of one character per octet (code = octet), no transcoding."
+  (let ((string (make-string (length octets))))
+    (dotimes (i (length octets) string)
+      (setf (schar string i) (code-char (aref octets i))))))
+
 (defun %as-ascii-string (source)
+  "SOURCE as text for the base-N and quoted-printable decoders: a string as
+   is, octets one character per octet (a byte over #x7F reaches the decoder,
+   which rejects it with ENCODING-DECODE-ERROR or, for quoted-printable, keeps
+   it), a character stream read to its end."
   (etypecase source
     (string source)
-    ((vector (unsigned-byte 8))
-     (or (%host-octets-to-string source :ascii)
-         (babel:octets-to-string source :encoding :ascii)))
+    ((vector (unsigned-byte 8)) (%octets-as-string source))
     (vector
-     (babel:octets-to-string (coerce source '(vector (unsigned-byte 8)))
-                             :encoding :ascii))
+     (unless (every (lambda (b) (typep b '(unsigned-byte 8))) source)
+       (error 'encoding-decode-error
+              :message (format nil "~S is not a vector of octets" (type-of source))))
+     (%octets-as-string source))
     (stream
      (let ((out (make-string-output-stream)))
        (loop for c = (read-char source nil nil)

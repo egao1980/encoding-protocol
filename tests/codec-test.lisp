@@ -252,6 +252,31 @@
     (ok (null (find-encoding "")))
     (ok (null (find-encoding nil)))))
 
+(deftest unknown-names-never-interned
+  "#50: a charset label from outside (a request's charset parameter) must
+   not grow KEYWORD when it names nothing."
+  (flet ((fresh () (format nil "zzq-no-such-charset-~36R" (random (expt 36 10))))
+         (interned-p (name) (find-symbol (string-upcase name) :keyword)))
+    (let ((name (fresh)))
+      (ok (signals (decode (coerce #(65) '(vector (unsigned-byte 8))) :encoding name) 'encoding-unknown-encoding))
+      (ok (null (interned-p name)) "decode"))
+    (let ((name (fresh)))
+      (ok (signals (encode "A" :encoding name) 'encoding-unknown-encoding))
+      (ok (null (interned-p name)) "encode"))
+    (let ((name (fresh)))
+      (ok (equal (string-upcase name) (normalize-encoding name)))
+      (ok (null (interned-p name)) "normalize-encoding"))
+    (let ((name (fresh)))
+      (make-encoding-backend :encoding name)
+      (ok (null (interned-p name)) "make-encoding-backend"))
+    (let ((name (fresh)))
+      (handler-case (decode (coerce #(65) '(vector (unsigned-byte 8))) :encoding (format nil "  ~A " name))
+        (encoding-unknown-encoding (e)
+          (ok (equal (string-upcase name) (encoding-unknown-encoding-encoding e))
+              "the condition carries the trimmed, upcased name")))
+      (ok (null (interned-p name))))
+    (ok (eq :nope (normalize-encoding :nope)) "a keyword stays itself")))
+
 (deftest default-utf-8
   (let ((octets (encode "hello")))
     (ok (equalp #(104 101 108 108 111) octets))
