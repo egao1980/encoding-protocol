@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.12.3"
+  :version "0.13.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -8,6 +8,7 @@
   :pathname "src"
   :components ((:file "package")
                (:file "conditions")
+               (:file "babel-adapter")
                (:file "host-text")
                (:file "codec")
                (:file "rle")
@@ -114,10 +115,13 @@
                (:file "html-test")
                (:file "text-fast-path-test")
                (:file "non-bmp-test")
+               (:file "quoted-printable-test")
+               (:file "babel-adapter-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")
-               (:static-file "fixtures/base16.sexp"))
+               (:static-file "fixtures/base16.sexp")
+               (:static-file "fixtures/quoted-printable.sexp"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

@@ -70,6 +70,17 @@ windows-1252.")
        (when replacement (setf code replacement)))))
   (code-point-string code))
 
+(defun %html-reference-code (string from to radix)
+  "The value of the digits STRING[FROM, TO) in RADIX, in linear time: once it
+   is above #x10FFFF (outside Unicode) it stays there and the rest of the
+   digits are only skipped (WHATWG numeric character reference state)."
+  (let ((code 0))
+    (declare (type (integer 0 #x10FFFFF) code))
+    (loop for k from from below to
+          while (<= code #x10FFFF)
+          do (setf code (+ (* code radix) (digit-char-p (char string k) radix))))
+    code))
+
 (defun %html-numeric-reference (string start end)
   "At \"&#\" (START at \"&\"): (values STRING NEXT) or NIL."
   (let* ((hex-p (and (< (+ start 2) end) (char-equal (char string (+ start 2)) #\x)))
@@ -82,7 +93,7 @@ windows-1252.")
     (if (= to from)
         (progn (%html-issue :absence-of-digits-in-numeric-character-reference start)
                nil)
-        (let ((code (parse-integer string :start from :end to :radix radix))
+        (let ((code (%html-reference-code string from to radix))
               (next to))
           (if (and (< to end) (char= (char string to) #\;))
               (incf next)
@@ -156,9 +167,10 @@ HTML-PARSE-ISSUE (not an error: unhandled, decoding goes on)."
 (defun encode-html (string &key attribute quotes stream)
   "STRING with the characters HTML gives meaning written as character
 references: & < > for text content, or with ATTRIBUTE & \" < for a
-double-quoted attribute value. QUOTES (0.11.0, text mode only): also \" and '
-as &#34; and &#39; (markupsafe's spelling, Jinja's escape), so the result is
-safe in text and in a quoted attribute value. With STREAM: write there and
+double-quoted attribute value. QUOTES (text mode only) also escapes \" and ',
+so the result is safe in text and in a quoted attribute value: T (0.11.0) as
+&#34; and &#39; (markupsafe's spelling, Jinja's escape); :ENTITY (0.13.0) as
+&quot; and &#39; (mustache/spec, mustache.js). With STREAM: write there and
 return NIL; else return a new string."
   (check-type string string)
   (flet ((emit (out)
@@ -174,7 +186,9 @@ return NIL; else return a new string."
                           (#\& (write-string "&amp;" out))
                           (#\< (write-string "&lt;" out))
                           (#\> (write-string "&gt;" out))
-                          (#\" (if quotes (write-string "&#34;" out) (write-char ch out)))
+                          (#\" (cond ((null quotes) (write-char ch out))
+                                     ((eq quotes :entity) (write-string "&quot;" out))
+                                     (t (write-string "&#34;" out))))
                           (#\' (if quotes (write-string "&#39;" out) (write-char ch out)))
                           (t (write-char ch out)))))))
     (if stream

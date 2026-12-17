@@ -70,7 +70,7 @@
   (ok (signals (decode (octets 97 98) :encoding name) 'encoding-unknown-encoding))
   (handler-case (encode "abc" :encoding name)
     (encoding-unknown-encoding (e)
-      (ok (eq (normalize-encoding name) (encoding-unknown-encoding-encoding e)))
+      (ok (equal (normalize-encoding name) (encoding-unknown-encoding-encoding e)))
       (ok (typep e 'encoding-error)))))
 
 (deftest charset-unknown-use-value

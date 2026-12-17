@@ -1,0 +1,25 @@
+(in-package #:encoding-protocol/tests)
+
+;;; #51: unexported Babel names (BABEL or BABEL-ENCODINGS, double colon) are
+;;; used in one file only, src/babel-adapter.lisp, so a Babel update breaks
+;;; one place. The markers are built at run time so this file has none.
+
+(defun lisp-files-under (directory)
+  (directory (merge-pathnames "**/*.lisp"
+                              (asdf:system-relative-pathname "encoding-protocol" directory))))
+
+(defun mentions-babel-internals-p (path)
+  (let ((markers (list (concatenate 'string "babel" "::")
+                       (concatenate 'string "babel-encodings" "::"))))
+    (with-open-file (in path :external-format :utf-8)
+      (loop for line = (read-line in nil nil)
+            while line
+            thereis (some (lambda (marker) (search marker line :test #'char-equal))
+                          markers)))))
+
+(deftest babel-internals-in-one-file
+  (let ((files (remove-if-not #'mentions-babel-internals-p
+                              (append (lisp-files-under "src/") (lisp-files-under "tests/")))))
+    (ok (equal '("babel-adapter") (mapcar #'pathname-name files))
+        (format nil "babel internals only in src/babel-adapter.lisp, found in ~{~A~^, ~}"
+                (mapcar #'enough-namestring files)))))
