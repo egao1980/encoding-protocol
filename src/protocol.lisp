@@ -78,6 +78,7 @@
                  (:cp1256 "windows-1256" "cp1256" "x-cp1256" "1256")
                  (:cp1257 "windows-1257" "cp1257" "x-cp1257" "1257")
                  (:cp1258 "windows-1258" "cp1258" "x-cp1258" "1258")
+                 (:cp437 "cp437" "437" "ibm437" "cspc8codepage437")
                  (:cp866 "cp866" "866" "ibm866" "csibm866")
                  (:mac-roman "mac-roman" "macroman" "macintosh" "mac" "csmacintosh" "x-mac-roman")
                  (:tis-620 "tis-620" "tis620" "tis_620_0" "tis_620_2529_0" "tis_620_2529_1" "iso_ir_166")

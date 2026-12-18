@@ -8,7 +8,7 @@ Run from the repository root:
     uv run --no-project tools/gen-charsets.py
 
 Writes:
-  src/single-byte-tables.lisp   core system: windows-125x, cp866, mac-roman, tis-620, cp874
+  src/single-byte-tables.lisp   core system: windows-125x, cp437, cp866, mac-roman, tis-620, cp874
   src/cjk/*-table.lisp          encoding-protocol/{iso-2022-jp,big5,euc-kr,gb18030}: JIS X 0208, big5, euc-kr, cp949, gb18030
   tests/fixtures/*.sexp         Python's answers, read by the Rove tests
 
@@ -106,7 +106,8 @@ SINGLE_BYTE = [
     # (Lisp variable stem, Python codec)
     ("cp1250", "cp1250"), ("cp1253", "cp1253"), ("cp1254", "cp1254"),
     ("cp1255", "cp1255"), ("cp1256", "cp1256"), ("cp1257", "cp1257"),
-    ("cp1258", "cp1258"), ("cp866", "cp866"), ("mac-roman", "mac_roman"),
+    ("cp1258", "cp1258"), ("cp437", "cp437"), ("cp866", "cp866"),
+    ("mac-roman", "mac_roman"),
     ("tis-620", "tis_620"), ("cp874", "cp874"),
 ]
 

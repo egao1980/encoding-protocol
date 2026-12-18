@@ -42,7 +42,7 @@
      :ids ("iso-2022-jp" "iso-2022-jp-roman" "big5" "euc-kr" "euc-kr-make-up"
            "ks_c_5601-1987" "cp949" "windows-1250" "windows-1253" "windows-1254"
            "windows-1255" "windows-1256" "windows-1257" "windows-1258"
-           "gb18030" "gb18030-four-byte" "cp866" "macintosh" "tis-620" "windows-874")
+           "gb18030" "gb18030-four-byte" "cp437" "cp866" "macintosh" "tis-620" "windows-874")
      ("iso-2022-jp" "日本語のメール ABC"
       '(27 36 66 70 124 75 92 56 108 36 78 37 97 33 60 37 107 27 40 66 32 65 66 67))
      ("ISO-2022-JP" "¥100‾ 円"
@@ -73,6 +73,7 @@
      ("gb18030" (concatenate 'string "中文测试€ " (code-point-string #x1F600) " ABC")
       '(214 208 206 196 178 226 202 212 162 227 32 148 57 252 54 32 65 66 67))
      ("gb18030" "ḿ·ก" '(129 53 244 55 161 164 129 50 206 57))
+     ("cp437" "für.txt" '(102 129 114 46 116 120 116))
      ("cp866" "Привет, мир! ░▒▓"
       '(143 224 168 162 165 226 44 32 172 168 224 33 32 176 177 178))
      ("macintosh" "Café “quoted” ©™"
@@ -88,9 +89,9 @@
 (deftest-parametrize single-byte-exhaustive
     ((codec)
      :ids ("cp1250" "cp1253" "cp1254" "cp1255" "cp1256" "cp1257" "cp1258"
-           "cp866" "mac_roman" "tis_620" "cp874")
+           "cp437" "cp866" "mac_roman" "tis_620" "cp874")
      ("cp1250") ("cp1253") ("cp1254") ("cp1255") ("cp1256") ("cp1257") ("cp1258")
-     ("cp866") ("mac_roman") ("tis_620") ("cp874"))
+     ("cp437") ("cp866") ("mac_roman") ("tis_620") ("cp874"))
   (destructuring-bind (decoded pairs) (fixture-entry "single-byte" codec)
     (let ((expected (make-hash-table)))
       (loop for (cp . octet) in pairs do (setf (gethash cp expected) octet))
@@ -198,6 +199,7 @@
      ("windows-1253" :cp1253) ("windows-1254" :cp1254) ("windows-1255" :cp1255)
      ("windows-1256" :cp1256) ("windows-1257" :cp1257) ("windows-1258" :cp1258)
      ("gb18030" :gb18030) ("GB18030-2000" :gb18030)
+     (:cp437 :cp437) (:ibm437 :cp437) ("cp437" :cp437) ("IBM-437" :cp437)
      ("cp866" :cp866) ("ibm866" :cp866) ("csibm866" :cp866) ("866" :cp866)
      ("mac-roman" :mac-roman) ("macintosh" :mac-roman) ("macroman" :mac-roman)
      ("csmacintosh" :mac-roman) ("x-mac-roman" :mac-roman)
