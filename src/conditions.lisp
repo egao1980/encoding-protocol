@@ -39,6 +39,29 @@
   (:documentation "Input ended inside an item (a prefixed integer, a string literal,
    an HPACK representation). More octets may complete it."))
 
+(define-condition leb128-decode-error (encoding-decode-error)
+  ((position :initarg :position :initform nil :reader leb128-decode-error-position
+             :documentation "Index of the integer's first octet.")
+   (bits :initarg :bits :initform nil :reader leb128-decode-error-bits
+         :documentation "The width the caller asked for; NIL when unbounded."))
+  (:report (lambda (c s)
+             (format s "~(~A~)~@[ at ~D~]~@[ (bits ~D)~]~@[: ~A~]"
+                     (type-of c) (leb128-decode-error-position c)
+                     (leb128-decode-error-bits c) (encoding-error-message c))))
+  (:documentation "A LEB128 integer cannot be decoded."))
+
+(define-condition leb128-too-long (leb128-decode-error) ()
+  (:documentation "More octets than ceiling(BITS/7): the last allowed octet has its
+   continuation bit set."))
+
+(define-condition leb128-too-large (leb128-decode-error) ()
+  (:documentation "The value does not fit BITS: unused bits of the last octet are not
+   zero (unsigned) or copies of the sign bit (signed)."))
+
+(define-condition leb128-truncated (leb128-decode-error encoding-truncated-input) ()
+  (:documentation "Input ended inside a LEB128 integer. Both position readers return
+   the index of its first octet."))
+
 (define-condition html-parse-issue (condition)
   ((code :initarg :code :reader html-parse-issue-code)
    (position :initarg :position :initform nil :reader html-parse-issue-position))
