@@ -1,6 +1,6 @@
 (defsystem "encoding-protocol"
-  :version "0.15.0"
-  :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, HTML character references)"
+  :version "0.16.0"
+  :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("babel" "alexandria" (:version "concurrency-protocol" "0.1.0"))
@@ -16,6 +16,7 @@
                (:file "percent")
                (:file "utf-8")
                (:file "prefix-integer")
+               (:file "leb128")
                (:file "hpack-tables")
                (:file "hpack-huffman")
                (:file "html-entities")
@@ -114,6 +115,7 @@
                (:file "base16-test")
                (:file "html-test")
                (:file "text-fast-path-test")
+               (:file "leb128-test")
                (:file "non-bmp-test")
                (:file "quoted-printable-test")
                (:file "babel-adapter-test")

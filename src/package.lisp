@@ -73,7 +73,17 @@
            #:hpack-huffman-encode
            #:hpack-huffman-decode
            #:hpack-huffman-encoded-length
-
+           ;; LEB128 (core system)
+           #:encode-uleb128
+           #:encode-sleb128
+           #:decode-uleb128
+           #:decode-sleb128
+           #:leb128-decode-error
+           #:leb128-decode-error-position
+           #:leb128-decode-error-bits
+           #:leb128-too-long
+           #:leb128-too-large
+           #:leb128-truncated
            ;; Header compression conditions
            #:field-compression-error
            #:field-compression-error-code

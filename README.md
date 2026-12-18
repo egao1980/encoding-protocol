@@ -237,6 +237,37 @@ All are `encoding-error`s:
 
 Tests: every entry of the WHATWG `entities.json` (2231 of 2231 agree) and the html5lib tokenizer tests `entities`, `numericEntities`, `namedEntities` (4626 of 4626). The data is vendored with its licences (`data/NOTICE`); `tools/gen-entities.py` generates `src/html-entities.lisp`.
 
+## LEB128 (0.16.0)
+
+Unsigned and signed LEB128 (DWARF, WebAssembly, protobuf-style varints) in the
+core system. Encoders write the minimal form and append to INTO (an octet
+vector with a fill pointer; a fresh one when NIL):
+
+```lisp
+(encode-uleb128 624485)                       ; #(#xE5 #x8E #x26)
+(encode-sleb128 -123456)                      ; #(#xC0 #xBB #x78)
+(encode-sleb128 -65 :bits 32 :into buffer)    ; appends to BUFFER, returns it
+(decode-uleb128 (encode-uleb128 624485) 0)    ; 624485, 3 (any octet vector)
+(decode-sleb128 octets start :end end :bits 32)
+```
+
+`:bits nil` (the default) reads and writes integers of any size. With `:bits N`
+decoding follows the WebAssembly rules: at most ceiling(N/7) octets, and the
+unused bits of the last octet are zero (unsigned) or copies of the sign bit
+(signed). An encoder given a value out of range for N (or a negative value for
+the unsigned form) signals `encoding-encode-error` and appends nothing. Decode
+errors are `leb128-decode-error` (an `encoding-decode-error`) with
+`leb128-decode-error-position` (the integer's first octet) and
+`leb128-decode-error-bits`:
+
+- `leb128-too-long`: more octets than N allows;
+- `leb128-too-large`: the value does not fit N bits;
+- `leb128-truncated`: input ends inside the integer; it is also an
+  `encoding-truncated-input`, so more octets may complete it.
+
+With N up to 56 on 64-bit SBCL decoding runs in fixnum arithmetic, and encoding
+a fixnum into a vector with room conses nothing.
+
 ## HTTP header compression: HPACK and QPACK
 
 The core system has the two building blocks both use:
