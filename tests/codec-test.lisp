@@ -170,6 +170,21 @@
                (encode (coerce #(#xab #xcd) '(vector (unsigned-byte 8)))
                        :encoding :base16 :columns 2))))
 
+(deftest base64-line-breaks
+  (let ((crlf (format nil "Zm9v~C~CYmFy" #\Return #\Newline))
+        (lf (format nil "Zm9v~CYmFy" #\Newline))
+        (bytes (encode "foobar" :encoding :ascii)))
+    (ok (string= crlf (encode "foobar" :encoding :base64 :columns 4)))
+    (ok (string= crlf (encode bytes :encoding :base64 :columns 4 :line-break :crlf)))
+    (ok (string= lf (encode bytes :encoding :base64 :columns 4 :line-break :lf)))
+    (ok (equalp (encode lf :encoding :ascii)
+                (encode-to-octets "foobar" :encoding :base64 :columns 4 :line-break :lf)))
+    (ok (string= lf (with-output-to-string (out)
+                      (encode "foobar" :encoding :base64 :columns 4 :line-break :lf :stream out))))
+    (ok (string= "Zm9v" (encode "foo" :encoding :base64 :columns 4 :line-break :lf)))
+    (ok (string= "Zm9vYmFy" (encode bytes :encoding :base64 :line-break :lf)))
+    (ok (signals (encode bytes :encoding :base64 :columns 4 :line-break :cr) 'type-error))))
+
 (deftest rle-byte
   (let* ((raw (coerce #(1 1 1 2 2 3) '(vector (unsigned-byte 8))))
          (wire (encode raw :encoding :rle)))
