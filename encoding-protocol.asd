@@ -114,6 +114,7 @@
                (:file "base16-test")
                (:file "html-test")
                (:file "text-fast-path-test")
+               (:file "leb128-test")
                (:file "non-bmp-test")
                (:file "quoted-printable-test")
                (:file "babel-adapter-test")
