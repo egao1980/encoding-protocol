@@ -124,6 +124,7 @@ For process output, terminals and other byte streams that may hold bad bytes or 
 | `:gbk` | `gb2312` `csgb2312` `euc-cn` `x-euc-cn` `chinese` `gbk` `cp936` `ms936` `windows-936` |
 | `:ebcdic-us` / `:ebcdic-international` | `ibm-037` |
 | `:cp1250` `:cp1253` … `:cp1258` | `windows-125N` `cp125N` `x-cp125N` |
+| `:cp437` | `cp437` `ibm437` `437` `cspc8codepage437` (legacy ZIP names) |
 | `:cp866` | `cp866` `ibm866` `csibm866` |
 | `:mac-roman` | `macintosh` `mac-roman` `macroman` `csmacintosh` |
 | `:tis-620` / `:cp874` | `tis-620` `tis620` `iso-ir-166` / `windows-874` `ms874` |
