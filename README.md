@@ -9,7 +9,11 @@ One `encode` / `decode` GF pair. Family decides polarity:
 - **`:rle`** — octets → octets
 - **`:html`** / **`:html-attribute`** — string → string (character references)
 
-Not HTTP `Content-Encoding` (gzip / br / zstd / snappy). MIME CTE line-wrapping is `:columns 76` on encode. Parquet hybrid RLE/bit-packing stays in `arrow-protocol`.
+Not HTTP `Content-Encoding` (gzip / br / zstd / snappy). Parquet hybrid RLE/bit-packing stays in `arrow-protocol`.
+
+For RFC 4648 encodings, both `encode` and `encode-to-octets` accept `:columns` and `:line-break`. Use `:columns 76` for MIME with the default `:crlf`, or `:columns 64 :line-break :lf` for a PEM body. Breaks go between lines only. Omit `:columns` for one continuous string.
+
+If you specialize `encode`, accept the new `:line-break` keyword or use `&allow-other-keys` in your method.
 
 Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.com/egao1980/serdes-protocol) `:base64` `:base64url` `:base32` `:base32hex` `:base16` (`:hex` alias) `:quoted-printable` `:rle` `:html` `:html-attribute`. The core system depends only on Babel (implementation, not a consumer API).
 

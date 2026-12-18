@@ -337,65 +337,49 @@
     ((stringp out) (write-string out stream) out)
     (t (write-sequence out stream) out)))
 
-(defun %encode-text (value encoding stream)
-  (let ((encoding (%text-encoding encoding)))
-    (unless (stringp value)
-      (error 'encoding-encode-error
-             :message (format nil "encode ~S wants a string, got ~S"
-                              encoding (type-of value))))
-    (%emit (%babel-string-to-octets value encoding) stream)))
-
-(defun %encode-transfer (value encoding pad pad-p columns columns-p stream)
-  (let* ((octets (%as-octets value))
-         (out (ecase (%encoding-family encoding)
-                (:rfc4648
-                 (%wrap-columns
-                  (if (eq encoding :base16)
-                      (%encode-base16 octets)
-                      (%encode-octets octets (or (find-rfc4648-spec encoding)
-                                                 (error 'encoding-unknown-encoding
-                                                        :encoding encoding))
-                                      :pad (%effective-pad pad pad-p)))
-                  columns))
-                (:quoted-printable
-                 (%encode-quoted-printable octets
-                                           :columns (if columns-p columns 76)))
-                (:rle (%encode-rle octets))
-                (:hpack-huffman
-                 (coerce (hpack-huffman-encode octets) '(simple-array (unsigned-byte 8) (*)))))))
-    (%emit out stream)))
-
-(defun %encode-html (value encoding stream)
+(defun %string-input (value encoding)
   (unless (stringp value)
     (error 'encoding-encode-error
            :message (format nil "encode ~S wants a string, got ~S"
                             encoding (type-of value))))
-  (%emit (encode-html value :attribute (eq encoding :html-attribute)) stream))
+  value)
 
-(defgeneric encode (value &key encoding pad columns stream)
+(defun %encode-rfc4648 (octets encoding pad)
+  (if (eq encoding :base16)
+      (%encode-base16 octets)
+      (%encode-octets octets (or (find-rfc4648-spec encoding)
+                                 (error 'encoding-unknown-encoding :encoding encoding))
+                      :pad pad)))
+
+(defgeneric encode (value &key encoding pad columns line-break stream)
   (:documentation
    "Encode VALUE.
     :text family (:utf-8 default, plus any Babel charset): string → octets.
     RFC 4648 / QP: octets (or string via UTF-8) → text. RLE and :HPACK-HUFFMAN
     (RFC 7541 Appendix B): octets (or string via UTF-8) → octets.
+    :COLUMNS wraps RFC 4648 text with :LINE-BREAK :CRLF (default) or :LF.
     :HTML / :HTML-ATTRIBUTE: string → string, escaped as text content or a
     double-quoted attribute value (ENCODE-HTML)."))
 
-(defmethod encode (value &key (encoding nil) (pad t pad-p)
-                           (columns nil columns-p) stream)
-  (let ((enc (%resolved-encoding encoding)))
-    (case (%encoding-family enc)
-      (:text (%encode-text value enc stream))
-      (:html (%encode-html value enc stream))
-      (t (%encode-transfer value enc pad pad-p columns columns-p stream)))))
-
-(defmethod encode ((value string) &key (encoding nil) (pad t pad-p)
-                                    (columns nil columns-p) stream)
-  (let ((enc (%resolved-encoding encoding)))
-    (case (%encoding-family enc)
-      (:text (%encode-text value enc stream))
-      (:html (%encode-html value enc stream))
-      (t (%encode-transfer value enc pad pad-p columns columns-p stream)))))
+(defmethod encode (value &key encoding (pad t pad-p) (columns nil columns-p)
+                           (line-break :crlf) stream)
+  (let* ((enc (%resolved-encoding encoding))
+         (out (ecase (%encoding-family enc)
+                (:text
+                 (let ((charset (%text-encoding enc)))
+                   (%babel-string-to-octets (%string-input value charset) charset)))
+                (:html
+                 (encode-html (%string-input value enc) :attribute (eq enc :html-attribute)))
+                (:rfc4648
+                 (%wrap-columns (%encode-rfc4648 (%as-octets value) enc (%effective-pad pad pad-p))
+                                columns line-break))
+                (:quoted-printable
+                 (%encode-quoted-printable (%as-octets value) :columns (if columns-p columns 76)))
+                (:rle (%encode-rle (%as-octets value)))
+                (:hpack-huffman
+                 (coerce (hpack-huffman-encode (%as-octets value))
+                         '(simple-array (unsigned-byte 8) (*)))))))
+    (%emit out stream)))
 
 (defun %decode-text (source encoding)
   (let ((encoding (%text-encoding encoding)))
@@ -452,11 +436,10 @@
        (decode-html (%as-html-string source) :attribute (eq enc :html-attribute)))
       (t (%decode-transfer source enc pad pad-p strict strict-p)))))
 
-(defun encode-to-octets (value &key encoding (pad t pad-p) (columns nil columns-p))
+(defun encode-to-octets (value &rest options &key encoding pad columns line-break)
   "Return ENCODE's octets unchanged or convert its string result to UTF-8."
-  (let ((encoded (apply #'encode value :encoding encoding
-                        (append (when pad-p (list :pad pad))
-                                (when columns-p (list :columns columns))))))
+  (declare (ignore encoding pad columns line-break))
+  (let ((encoded (apply #'encode value options)))
     (if (stringp encoded)
         (encode encoded :encoding :utf-8)
         encoded)))

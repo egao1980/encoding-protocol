@@ -57,21 +57,18 @@
 (defun find-rfc4648-spec (encoding)
   (find encoding *rfc4648-specs* :key #'rfc4648-spec-name :test #'eq))
 
-(defun %wrap-columns (string columns &key break)
-  "Insert BREAK (default CRLF) every COLUMNS characters. No trailing break."
-  (cond
-    ((or (null columns) (not (plusp columns)) (< (length string) columns))
-     string)
-    (t
-     (let ((out (make-string-output-stream))
-           (n (length string))
-           (break (or break (coerce '(#\Return #\Newline) 'string))))
-       (loop for i from 0 below n by columns
-             for end = (min n (+ i columns))
-             do (write-string string out :start i :end end)
-                (when (< end n)
-                  (write-string break out)))
-       (get-output-stream-string out)))))
+(defun %wrap-columns (string columns line-break)
+  "Separate lines of COLUMNS characters without a final line break."
+  (check-type line-break (member :crlf :lf))
+  (let ((n (length string)))
+    (if (or (null columns) (not (plusp columns)) (<= n columns))
+        string
+        (with-output-to-string (out)
+          (loop for start from 0 below n by columns
+                unless (zerop start)
+                  do (when (eq line-break :crlf) (write-char #\Return out))
+                     (write-char #\Newline out)
+                do (write-string string out :start start :end (min n (+ start columns))))))))
 
 (defun %whitespace-p (c)
   (or (char= c #\Space) (char= c #\Tab)
