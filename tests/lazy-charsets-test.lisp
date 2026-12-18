@@ -13,10 +13,11 @@
 (defparameter *result-marker* "@@encoding-protocol-result@@ ")
 
 (defun dependency-names (spec)
-  "System names in a :DEPENDS-ON SPEC."
+  "System names in a :DEPENDS-ON SPEC; a (:FEATURE f dep) only when F holds here."
   (cond ((or (stringp spec) (symbolp spec)) (list (string-downcase (string spec))))
         ((and (consp spec) (eq (first spec) :version)) (dependency-names (second spec)))
-        ((and (consp spec) (eq (first spec) :feature)) (dependency-names (third spec)))
+        ((and (consp spec) (eq (first spec) :feature))
+         (when (uiop:featurep (second spec)) (dependency-names (third spec))))
         (t '())))
 
 (defun asd-files (root)
