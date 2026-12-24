@@ -192,6 +192,80 @@
     (values (decode-utf-8-lenient octets :start start :end stop :replacement replacement)
             stop)))
 
+(defun %utf-8-problem (lead needed seen)
+  "Why the subpart that LEAD starts is ill-formed, from the decoder state
+   NEEDED / SEEN before the byte that ended it."
+  (cond ((zerop needed)
+         (if (<= #x80 lead #xBF)
+             "unexpected continuation byte"
+             "invalid lead byte (overlong or out of range)"))
+        ((and (zerop seen) (member lead '(#xE0 #xED #xF0 #xF4)))
+         "overlong, surrogate or out-of-range sequence")
+        (t "bad continuation byte")))
+
+(defun %utf-8-strict-error (source position problem)
+  "Signal ENCODING-DECODE-ERROR for the ill-formed subpart at POSITION in
+   SOURCE. → the string to write in its place, from the restart taken."
+  (multiple-value-bind (action value)
+      (%decode-error (format nil "invalid UTF-8: ~A" problem)
+                     :source source :position position
+                     :continue-report "Use U+FFFD for this sequence."
+                     :use-value-report "Use a supplied string or character for this sequence.")
+    (ecase action
+      (:continue (string +replacement-character+))
+      (:use-value (string value)))))
+
+(defun decode-utf-8-strict (octets &key (start 0) end)
+  "Decode OCTETS [START, END) as UTF-8 per RFC 3629 §3 / Unicode Table 3-7.
+   Each maximal ill-formed subpart (an overlong form such as C0 AF, a
+   surrogate such as ED A0 80, a code point above U+10FFFF, a stray
+   continuation byte, a truncated sequence) signals ENCODING-DECODE-ERROR
+   with SOURCE and POSITION (the subpart's first octet) and the restarts
+   CONTINUE (U+FFFD for that subpart, as DECODE-UTF-8-LENIENT) and USE-VALUE
+   (a string or character for it). ASCII input is copied without decoding."
+  (let* ((source (%as-octets octets))
+         (end (or end (length source))))
+    (multiple-value-bind (v vstart vend) (%simple-octets source start end)
+      (declare (type %simple-octets v) (type fixnum vstart vend))
+      (let ((offset (- start vstart))
+            (high (loop for k of-type fixnum from vstart below vend
+                        when (>= (aref v k) #x80) return k)))
+        (if (null high)
+            (let ((s (make-string (- vend vstart))))
+              (declare (type (simple-array character (*)) s))
+              (loop for i of-type fixnum from vstart below vend
+                    for k of-type fixnum from 0
+                    do (setf (schar s k) (code-char (aref v i))))
+              s)
+            (let ((out (make-string-output-stream))
+                  (code 0) (needed 0) (seen 0) (lower #x80) (upper #xBF)
+                  (lead 0) (seq-start vstart) (i high))
+              (declare (type (unsigned-byte 21) code) (type (integer 0 3) needed seen)
+                       (type (unsigned-byte 8) lower upper lead) (type fixnum seq-start i))
+              (loop for k of-type fixnum from vstart below high
+                    do (write-char (code-char (aref v k)) out))
+              (flet ((bad (position problem)
+                       (write-string (%utf-8-strict-error source (+ position offset) problem)
+                                     out)))
+                (loop while (< i vend)
+                      do (let ((b (aref v i)))
+                           (if (and (< b #x80) (zerop needed))
+                               (progn (write-char (code-char b) out) (incf i))
+                               (let ((needed-before needed) (seen-before seen))
+                                 (when (zerop needed) (setf seq-start i lead b))
+                                 (multiple-value-bind (result reprocess)
+                                     (%utf-8-step b code needed seen lower upper)
+                                   (cond ((null result))
+                                         ((eql result -1)
+                                          (bad seq-start (%utf-8-problem lead needed-before
+                                                                         seen-before)))
+                                         (t (%with-code-point-units (unit result)
+                                              (write-char (code-char unit) out))))
+                                   (unless reprocess (incf i)))))))
+                (when (plusp needed)
+                  (bad seq-start "truncated sequence")))
+              (get-output-stream-string out)))))))
+
 (defmacro %with-octets-access ((ref octets) &body body)
   "BODY with (REF I) reading OCTETS, specialized for simple octet vectors."
   `(flet ((body (,octets) (macrolet ((,ref (i) `(aref ,',octets ,i))) ,@body)))
@@ -205,33 +279,17 @@
    OCTETS (below END), or 0 when the bytes there are not one: a stray
    continuation, an invalid lead, an overlong form, a surrogate, beyond
    U+10FFFF, or cut short by END."
-  (let ((end (or end (length octets))))
-    (declare (type fixnum index end))
+  (let ((end (or end (length octets)))
+        (code 0) (needed 0) (seen 0) (lower #x80) (upper #xBF))
+    (declare (type fixnum index end) (type (unsigned-byte 21) code)
+             (type (integer 0 3) needed seen) (type (unsigned-byte 8) lower upper))
     (%with-octets-access (ref octets)
-      (let ((b0 (ref index)))
-        (flet ((cont (k lo hi)
-                 (and (< (+ index k) end)
-                      (<= lo (ref (+ index k)) hi))))
-          (declare (inline cont))
-          (cond ((< b0 #x80) 1)
-                ((< b0 #xC2) 0)
-                ((< b0 #xE0) (if (cont 1 #x80 #xBF) 2 0))
-                ((< b0 #xF0)
-                 (if (and (case b0
-                            (#xE0 (cont 1 #xA0 #xBF))
-                            (#xED (cont 1 #x80 #x9F))
-                            (t (cont 1 #x80 #xBF)))
-                          (cont 2 #x80 #xBF))
-                     3 0))
-                ((< b0 #xF5)
-                 (if (and (case b0
-                            (#xF0 (cont 1 #x90 #xBF))
-                            (#xF4 (cont 1 #x80 #x8F))
-                            (t (cont 1 #x80 #xBF)))
-                          (cont 2 #x80 #xBF)
-                          (cont 3 #x80 #xBF))
-                     4 0))
-                (t 0)))))))
+      (loop for i of-type fixnum from index below (min end (+ index 4))
+            do (let ((result (%utf-8-step (ref i) code needed seen lower upper)))
+                 (cond ((null result))
+                       ((eql result -1) (return 0))
+                       (t (return (- (1+ i) index)))))
+            finally (return 0)))))
 
 (defun utf-8-incomplete-tail-length (octets &key (start 0) end)
   "How many bytes (0 to 3) at the end of OCTETS [START, END) begin a
@@ -241,21 +299,68 @@
     (declare (type fixnum start end))
     (%with-octets-access (ref octets)
       (loop for i of-type fixnum from (1- end) downto (max start (- end 3))
-            for b = (ref i)
-            unless (<= #x80 b #xBF)
-              do (let ((len (cond ((<= #xC2 b #xDF) 2) ((<= #xE0 b #xEF) 3)
-                                  ((<= #xF0 b #xF4) 4) (t 0)))
-                       (have (- end i)))
+            unless (<= #x80 (ref i) #xBF)
+              do (let ((code 0) (needed 0) (seen 0) (lower #x80) (upper #xBF))
+                   (declare (type (unsigned-byte 21) code) (type (integer 0 3) needed seen)
+                            (type (unsigned-byte 8) lower upper))
                    (return
-                     (if (and (> len have)
-                              (or (= have 1)
-                                  (let ((b1 (ref (1+ i))))
-                                    (case b
-                                      (#xE0 (<= #xA0 b1 #xBF))
-                                      (#xED (<= #x80 b1 #x9F))
-                                      (#xF0 (<= #x90 b1 #xBF))
-                                      (#xF4 (<= #x80 b1 #x8F))
-                                      (t t)))))
-                         have
-                         0)))
+                    (loop for j of-type fixnum from i below end
+                          when (%utf-8-step (ref j) code needed seen lower upper)
+                            return 0
+                          finally (return (- end i)))))
             finally (return 0)))))
+
+(declaim (inline %string-code-at))
+(defun %string-code-at (string i end)
+  "Code point at STRING[I] and the index after it. On +UTF-16-STRINGS+ a
+   high surrogate followed by a low one is one code point; any other
+   surrogate is U+FFFD."
+  (declare (type string string) (type fixnum i end))
+  (let ((c (char-code (char string i))))
+    (cond ((not (<= #xD800 c #xDFFF)) (values c (1+ i)))
+          ((and +utf-16-strings+ (%high-surrogate-p c) (< (1+ i) end)
+                (%low-surrogate-p (char-code (char string (1+ i)))))
+           (values (%combine-surrogates c (char-code (char string (1+ i)))) (+ i 2)))
+          (t (values #xFFFD (1+ i))))))
+
+(defun utf-8-length (string &key (start 0) end)
+  "Number of octets ENCODE-UTF-8 makes from STRING [START, END)."
+  (multiple-value-bind (start end) (%check-bounds string start end)
+    (declare (type fixnum start end))
+    (let ((n 0) (i start))
+      (declare (type fixnum n i))
+      (loop while (< i end)
+            do (multiple-value-bind (code next) (%string-code-at string i end)
+                 (incf n (cond ((< code #x80) 1) ((< code #x800) 2) ((< code #x10000) 3) (t 4)))
+                 (setf i next)))
+      n)))
+
+(defun encode-utf-8 (string &key (start 0) end)
+  "UTF-8 octets of STRING [START, END), a (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (*)).
+   Always well-formed: a lone surrogate becomes U+FFFD; on +UTF-16-STRINGS+
+   a surrogate pair is one 4-octet sequence."
+  (multiple-value-bind (start end) (%check-bounds string start end)
+    (declare (type fixnum start end))
+    (let ((out (make-array (utf-8-length string :start start :end end)
+                           :element-type '(unsigned-byte 8)))
+          (n 0) (i start))
+      (declare (type fixnum n i))
+      (flet ((put (b) (setf (aref out n) b) (incf n)))
+        (declare (inline put))
+        (loop while (< i end)
+              do (multiple-value-bind (code next) (%string-code-at string i end)
+                   (cond ((< code #x80) (put code))
+                         ((< code #x800)
+                          (put (logior #xC0 (ash code -6)))
+                          (put (logior #x80 (logand code #x3F))))
+                         ((< code #x10000)
+                          (put (logior #xE0 (ash code -12)))
+                          (put (logior #x80 (logand (ash code -6) #x3F)))
+                          (put (logior #x80 (logand code #x3F))))
+                         (t
+                          (put (logior #xF0 (ash code -18)))
+                          (put (logior #x80 (logand (ash code -12) #x3F)))
+                          (put (logior #x80 (logand (ash code -6) #x3F)))
+                          (put (logior #x80 (logand code #x3F)))))
+                   (setf i next))))
+      out)))

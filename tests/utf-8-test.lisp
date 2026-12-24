@@ -174,3 +174,57 @@
          (v (encode text)))
     (ok (string= text (decode-utf-8-lenient v)))
     (ok (string= (decode-utf-8-strict v) (decode-utf-8-lenient v)))))
+
+(defun strict-with (handler octets &rest args)
+  (handler-bind ((encoding-decode-error handler))
+    (apply #'decode-utf-8-strict octets args)))
+
+(deftest utf-8-strict-restarts-match-lenient
+  ;; CONTINUE on every error = errors=replace; USE-VALUE "" = errors=ignore.
+  (let ((cases (utf-8-cases)))
+    (ok (every (lambda (c) (string= (second c) (strict-with #'continue (first c)))) cases)
+        "CONTINUE gives one U+FFFD per maximal subpart")
+    (ok (every (lambda (c)
+                 (string= (third c)
+                          (strict-with (lambda (e) (declare (ignore e)) (use-value ""))
+                                       (first c))))
+               cases)
+        "USE-VALUE replaces the subpart"))
+  (ok (string= "AxB" (strict-with (lambda (e) (declare (ignore e)) (use-value #\x))
+                                  (octets #x41 #x80 #x42)))))
+
+(defun strict-error (octets &rest args)
+  (handler-case (progn (apply #'decode-utf-8-strict octets args) nil)
+    (encoding-decode-error (e) e)))
+
+(deftest utf-8-strict-error-data
+  (let* ((v (octets #x41 #xC3 #x28 #x42))
+         (e (strict-error v)))
+    (ok (eql 1 (encoding-decode-error-position e)))
+    (ok (eq v (encoding-decode-error-source e)))
+    (ok (search "bad continuation" (encoding-error-message e))))
+  (let ((e (strict-error (octets #x41 #xE2 #x82))))
+    (ok (eql 1 (encoding-decode-error-position e)))
+    (ok (search "truncated" (encoding-error-message e))))
+  (ok (eql 2 (encoding-decode-error-position (strict-error (octets #x41 #x42 #xED #xA0 #x80)))))
+  (ok (search "at 1" (princ-to-string (strict-error (octets #x41 #xC0 #xAF))))
+      "the report carries the position")
+  ;; Positions count in the caller's vector, also when it is copied.
+  (let ((v (make-array 5 :element-type '(unsigned-byte 8) :adjustable t
+                         :initial-contents '(#x41 #x41 #x41 #xFF #x41))))
+    (ok (eql 3 (encoding-decode-error-position (strict-error v :start 1)))))
+  (ok (string= "ABC" (decode-utf-8-strict (octets #x41 #x42 #x43 #x44) :end 3)))
+  (ok (string= "B" (decode-utf-8-strict (octets #x41 #x42 #x43) :start 1 :end 2))))
+
+(deftest encode-utf-8-and-length
+  (let ((s (concatenate 'string "aé€" (code-point-string #x1F600))))
+    (ok (equalp (encode s) (encode-utf-8 s)))
+    (ok (= 10 (utf-8-length s)))
+    (ok (equalp (octets #xC3 #xA9) (encode-utf-8 s :start 1 :end 2)))
+    (ok (= 2 (utf-8-length s :start 1 :end 2)))
+    (ok (string= s (decode-utf-8-strict (encode-utf-8 s)))))
+  (let ((lone (coerce (list #\a (code-char #xD800) #\b) 'string)))
+    (ok (equalp (octets #x61 #xEF #xBF #xBD #x62) (encode-utf-8 lone))
+        "a lone surrogate encodes as U+FFFD")
+    (ok (= 5 (utf-8-length lone))))
+  (ok (signals (encode-utf-8 "abc" :start 2 :end 5) 'type-error)))

@@ -62,3 +62,31 @@
                (decode-utf-8-strict (coerce #(#xF4 #x8F #xBF #xBF) '(vector (unsigned-byte 8))))))
   (ok (signals (decode (coerce #(#xC0 #xAF) '(vector (unsigned-byte 8))) :strict t)
                'encoding-decode-error)))
+
+(deftest percent-decode-lenient
+  (ok (string= "100%" (percent-decode "100%" :lenient t)))
+  (ok (string= "a%zzb" (percent-decode "a%zzb" :lenient t)))
+  (ok (string= "%E/" (percent-decode "%E/" :lenient t)))
+  (ok (string= "a b" (percent-decode "a+b" :lenient t :plus-as-space t)))
+  (ok (equalp (utf8 "aé") (percent-decode-octets "aé" :lenient t))
+      "a non-ASCII character becomes its UTF-8 octets")
+  (ok (string= (string (code-char #xFFFD)) (percent-decode "%FF" :lenient t))
+      "invalid UTF-8 decodes with U+FFFD"))
+
+(deftest percent-decode-error-data-and-restarts
+  (let ((e (handler-case (percent-decode-octets "ab%zz")
+             (encoding-decode-error (e) e))))
+    (ok (eql 2 (encoding-decode-error-position e)))
+    (ok (equal "ab%zz" (encoding-decode-error-source e)))
+    (ok (eql #\% (encoding-decode-error-character e))))
+  (ok (equalp (utf8 "a%zz")
+              (handler-bind ((encoding-decode-error #'continue))
+                (percent-decode-octets "a%zz"))))
+  (ok (equalp (coerce #(97 0 122 122) '(vector (unsigned-byte 8)))
+              (handler-bind ((encoding-decode-error
+                               (lambda (e) (declare (ignore e)) (use-value 0))))
+                (percent-decode-octets "a%zz"))))
+  (ok (eql 1 (encoding-decode-error-position
+              (handler-case (percent-decode "a%C3%28")
+                (encoding-decode-error (e) e))))
+      "a UTF-8 error reports the octet position"))
