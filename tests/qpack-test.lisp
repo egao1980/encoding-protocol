@@ -256,6 +256,41 @@
       (qpack-decoder-stream-error (e)
         (ok (= #x202 (field-compression-error-code e)))))))
 
+(defun overlong-integer (first)
+  "FIRST (all prefix bits set) and more continuation octets than any limit."
+  (apply #'octets first (append (make-list 10 :initial-element #xFF) (list #x01))))
+
+(deftest-parametrize field-entries-signal-their-own-class
+    ;; #66: helpers signal plain decode errors; each public entry names its class.
+    ((entry class input)
+     ;; bad integer
+     (:hpack 'hpack-decode-error (overlong-integer #xFF))
+     (:field-section 'qpack-decompression-failed (concatenate '(vector (unsigned-byte 8))
+                                                              (octets 0 0) (overlong-integer #xFF)))
+     (:encoder-stream 'qpack-encoder-stream-error (overlong-integer #x3F))
+     (:decoder-stream 'qpack-decoder-stream-error (overlong-integer #xFF))
+     ;; bad Huffman: 8 one bits of padding
+     (:hpack 'hpack-decode-error (octets #x00 #x81 #xFF))
+     (:field-section 'qpack-decompression-failed (octets 0 0 #x29 #xFF))
+     (:encoder-stream 'qpack-encoder-stream-error (octets #x61 #xFF))
+     ;; string longer than :max-string-length 2
+     (:hpack 'hpack-decode-error (octets #x00 #x03 97 98 99))
+     (:field-section 'qpack-decompression-failed (octets 0 0 #x23 97 98 99))
+     (:encoder-stream 'qpack-encoder-stream-error (octets #x43 97 98 99)))
+  (let ((decoder (make-qpack-decoder :max-table-capacity 4096 :max-string-length 2))
+        (encoder (make-qpack-encoder :max-table-capacity 4096)))
+    (handler-case
+        (progn
+          (ecase entry
+            (:hpack (hpack-decode-fields (make-hpack-backend :max-string-length 2) input))
+            (:field-section (qpack-decode-field-section decoder 0 input))
+            (:encoder-stream (qpack-decoder-receive decoder input))
+            (:decoder-stream (qpack-encoder-receive encoder input)))
+          (fail "no error"))
+      (encoding-decode-error (e)
+        (ok (eq class (type-of e)) (format nil "~A: ~A" entry e))
+        (ok (typep (encoding-error-cause e) 'encoding-decode-error) "cause kept")))))
+
 (deftest qpack-encoder-settings
   (let ((encoder (make-qpack-encoder)))
     (ok (string= "0000" (to-hex (subseq (qpack-encode-field-section encoder 0 '(("x-a" "1"))) 0 2))))

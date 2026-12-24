@@ -139,31 +139,31 @@
 
 (defun %hpack-read-literal (table octets start end bits max-length)
   "Literal representation with an index of BITS bits: (values NAME VALUE NEXT)."
-  (multiple-value-bind (index next) (%read-integer octets start bits end 'hpack-decode-error)
+  (multiple-value-bind (index next) (decode-prefix-integer octets start bits :end end)
     (multiple-value-bind (name next)
         (if (zerop index)
-            (%read-field-string octets next end 8 max-length 'hpack-decode-error)
+            (%read-field-string octets next end 8 max-length)
             (values (first (%hpack-entry table index)) next))
       (multiple-value-bind (value next)
-          (%read-field-string octets next end 8 max-length 'hpack-decode-error)
+          (%read-field-string octets next end 8 max-length)
         (values name value next)))))
 
 (defun %hpack-read (backend octets start end max-length seen-field)
-  "One representation at START: (values FIELD NEXT), FIELD NIL for a size update.
-   The table changes only once the representation is complete."
-  (let ((table (%hpack-table backend))
-        (octet (aref octets start)))
-    (cond
-      ((logbitp 7 octet)                ; 1xxxxxxx indexed
-       (multiple-value-bind (index next) (%read-integer octets start 7 end 'hpack-decode-error)
+  "One representation at START (RFC 7541 §6): (values FIELD NEXT), FIELD NIL
+   for a size update. The table changes only once the representation is
+   complete."
+  (let ((table (%hpack-table backend)))
+    (%prefix-case ((aref octets start) :width bits)
+      ("1xxxxxxx" ()                    ; §6.1 Indexed Header Field
+       (multiple-value-bind (index next) (decode-prefix-integer octets start bits :end end)
          (values (%hpack-entry table index) next)))
-      ((logbitp 6 octet)                ; 01xxxxxx literal, incremental indexing
+      ("01xxxxxx" ()                    ; §6.2.1 Literal with Incremental Indexing
        (multiple-value-bind (name value next)
-           (%hpack-read-literal table octets start end 6 max-length)
+           (%hpack-read-literal table octets start end bits max-length)
          (field-table-insert table name value)
          (values (list name value) next)))
-      ((logbitp 5 octet)                ; 001xxxxx dynamic table size update
-       (multiple-value-bind (size next) (%read-integer octets start 5 end 'hpack-decode-error)
+      ("001xxxxx" ()                    ; §6.3 Dynamic Table Size Update
+       (multiple-value-bind (size next) (decode-prefix-integer octets start bits :end end)
          (when seen-field
            (error 'hpack-decode-error
                   :message "dynamic table size update after a field (RFC 7541 §4.2)"))
@@ -173,10 +173,10 @@
                                    size (hpack-backend-max-table-size backend))))
          (field-table-resize table size)
          (values nil next)))
-      (t                                ; 0000xxxx without / 0001xxxx never indexed
+      ("000Nxxxx" (never)               ; §6.2.2 without / §6.2.3 Never Indexed
        (multiple-value-bind (name value next)
-           (%hpack-read-literal table octets start end 4 max-length)
-         (values (if (logbitp 4 octet)
+           (%hpack-read-literal table octets start end bits max-length)
+         (values (if never
                      (list name value :index :never)
                      (list name value))
                  next))))))
@@ -199,7 +199,8 @@
     (loop with position = start
           while (< position end)
           do (multiple-value-bind (field next)
-                 (handler-case (%hpack-read backend octets position end max-string-length seen-field)
+                 (handler-case (%with-field-errors (hpack-decode-error)
+                                 (%hpack-read backend octets position end max-string-length seen-field))
                    (encoding-truncated-input ()
                      (if partial
                          (return-from hpack-decode-fields (values (nreverse fields) position))

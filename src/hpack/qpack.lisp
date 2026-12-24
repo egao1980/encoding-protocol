@@ -14,9 +14,9 @@
 (defparameter +qpack-static-by-field+ (nth-value 0 (%static-index +qpack-static-table+ 0)))
 (defparameter +qpack-static-by-name+ (nth-value 1 (%static-index +qpack-static-table+ 0)))
 
-(defun %qpack-static-entry (index error-type)
+(defun %qpack-static-entry (index)
   (unless (< index (length +qpack-static-table+))
-    (error error-type :message (format nil "static table index ~D" index)))
+    (error 'encoding-decode-error :message (format nil "static table index ~D" index)))
   (aref +qpack-static-table+ index))
 
 (defun %append-octets (buffer octets start end)
@@ -266,13 +266,12 @@
         (remhash absolute references)))))
 
 (defun %qpack-read-decoder-instruction (encoder buffer start)
-  (let ((octet (aref buffer start))
-        (end (fill-pointer buffer))
+  "RFC 9204 §4.4: one decoder stream instruction at START; the next index."
+  (let ((end (fill-pointer buffer))
         (sections (slot-value encoder 'sections)))
-    (cond
-      ((logbitp 7 octet)                ; 1xxxxxxx Section Acknowledgment
-       (multiple-value-bind (stream-id next)
-           (%read-integer buffer start 7 end 'qpack-decoder-stream-error)
+    (%prefix-case ((aref buffer start) :width bits)
+      ("1xxxxxxx" ()                    ; §4.4.1 Section Acknowledgment
+       (multiple-value-bind (stream-id next) (decode-prefix-integer buffer start bits :end end)
          (let ((section (pop (gethash stream-id sections))))
            (unless section
              (error 'qpack-decoder-stream-error
@@ -284,16 +283,14 @@
              (setf known-received-count (max known-received-count (car section))))
            (%qpack-release encoder section))
          next))
-      ((logbitp 6 octet)                ; 01xxxxxx Stream Cancellation
-       (multiple-value-bind (stream-id next)
-           (%read-integer buffer start 6 end 'qpack-decoder-stream-error)
+      ("01xxxxxx" ()                    ; §4.4.2 Stream Cancellation
+       (multiple-value-bind (stream-id next) (decode-prefix-integer buffer start bits :end end)
          (dolist (section (gethash stream-id sections))
            (%qpack-release encoder section))
          (remhash stream-id sections)
          next))
-      (t                                ; 00xxxxxx Insert Count Increment
-       (multiple-value-bind (increment next)
-           (%read-integer buffer start 6 end 'qpack-decoder-stream-error)
+      ("00xxxxxx" ()                    ; §4.4.3 Insert Count Increment
+       (multiple-value-bind (increment next) (decode-prefix-integer buffer start bits :end end)
          (with-slots (known-received-count) encoder
            (when (or (zerop increment)
                      (> (+ known-received-count increment)
@@ -311,8 +308,9 @@
    QPACK-DECODER-STREAM-ERROR."
   (let ((buffer (slot-value encoder 'input)))
     (%append-octets buffer octets start end)
-    (%consume-instructions buffer (lambda (buffer start)
-                                    (%qpack-read-decoder-instruction encoder buffer start)))
+    (%with-field-errors (qpack-decoder-stream-error)
+      (%consume-instructions buffer (lambda (buffer start)
+                                      (%qpack-read-decoder-instruction encoder buffer start))))
     encoder))
 
 ;;; Decoder
@@ -356,10 +354,11 @@
   "Dynamic table entries, newest first, as (NAME VALUE) lists."
   (field-table-list (%qpack-table decoder)))
 
-(defun %qpack-relative-entry (table relative error-type)
+(defun %qpack-relative-entry (table relative)
   "Entry RELATIVE places back from the newest (encoder stream indexing)."
   (or (field-table-get table (- (field-table-inserted table) 1 relative))
-      (error error-type :message (format nil "relative index ~D is not in the table" relative))))
+      (error 'encoding-decode-error
+             :message (format nil "relative index ~D is not in the table" relative))))
 
 (defun %qpack-add (decoder name value)
   (let ((table (%qpack-table decoder)))
@@ -370,42 +369,37 @@
     (field-table-insert table name value)))
 
 (defun %qpack-read-encoder-instruction (decoder buffer start)
-  (let ((octet (aref buffer start))
-        (end (fill-pointer buffer))
+  "RFC 9204 §4.3: one encoder stream instruction at START; the next index."
+  (let ((end (fill-pointer buffer))
         (table (%qpack-table decoder))
         (max-length (qpack-decoder-max-string-length decoder)))
     (flet ((value-at (position)
-             (%read-field-string buffer position end 8 max-length 'qpack-encoder-stream-error)))
-      (cond
-        ((logbitp 7 octet)              ; 1Txxxxxx Insert with Name Reference
-         (multiple-value-bind (index next)
-             (%read-integer buffer start 6 end 'qpack-encoder-stream-error)
-           (let ((name (car (if (logbitp 6 octet)
-                                (%qpack-static-entry index 'qpack-encoder-stream-error)
-                                (%qpack-relative-entry table index 'qpack-encoder-stream-error)))))
+             (%read-field-string buffer position end 8 max-length)))
+      (%prefix-case ((aref buffer start) :width bits)
+        ("1Txxxxxx" (static)            ; §4.3.2 Insert with Name Reference
+         (multiple-value-bind (index next) (decode-prefix-integer buffer start bits :end end)
+           (let ((name (car (if static
+                                (%qpack-static-entry index)
+                                (%qpack-relative-entry table index)))))
              (multiple-value-bind (value next) (value-at next)
                (%qpack-add decoder name value)
                next))))
-        ((logbitp 6 octet)              ; 01Hxxxxx Insert with Literal Name
-         (multiple-value-bind (name next)
-             (%read-field-string buffer start end 6 max-length 'qpack-encoder-stream-error)
+        ("01hxxxxx" ()                  ; §4.3.3 Insert with Literal Name
+         (multiple-value-bind (name next) (%read-field-string buffer start end bits max-length)
            (multiple-value-bind (value next) (value-at next)
              (%qpack-add decoder name value)
              next)))
-        ((logbitp 5 octet)              ; 001xxxxx Set Dynamic Table Capacity
-         (multiple-value-bind (capacity next)
-             (%read-integer buffer start 5 end 'qpack-encoder-stream-error)
+        ("001xxxxx" ()                  ; §4.3.1 Set Dynamic Table Capacity
+         (multiple-value-bind (capacity next) (decode-prefix-integer buffer start bits :end end)
            (when (> capacity (qpack-decoder-max-table-capacity decoder))
              (error 'qpack-encoder-stream-error
                     :message (format nil "table capacity ~D above our maximum ~D"
                                      capacity (qpack-decoder-max-table-capacity decoder))))
            (field-table-resize table capacity)
            next))
-        (t                              ; 000xxxxx Duplicate
-         (multiple-value-bind (index next)
-             (%read-integer buffer start 5 end 'qpack-encoder-stream-error)
-           (destructuring-bind (name . value)
-               (%qpack-relative-entry table index 'qpack-encoder-stream-error)
+        ("000xxxxx" ()                  ; §4.3.4 Duplicate
+         (multiple-value-bind (index next) (decode-prefix-integer buffer start bits :end end)
+           (destructuring-bind (name . value) (%qpack-relative-entry table index)
              (%qpack-add decoder name value))
            next))))))
 
@@ -415,8 +409,9 @@
    for them again). A bad instruction signals QPACK-ENCODER-STREAM-ERROR."
   (let ((buffer (slot-value decoder 'input)))
     (%append-octets buffer octets start end)
-    (%consume-instructions buffer (lambda (buffer start)
-                                    (%qpack-read-encoder-instruction decoder buffer start)))
+    (%with-field-errors (qpack-encoder-stream-error)
+      (%consume-instructions buffer (lambda (buffer start)
+                                      (%qpack-read-encoder-instruction decoder buffer start))))
     (loop with inserted = (qpack-decoder-insert-count decoder)
           for stream-id being the hash-keys of (slot-value decoder 'blocked)
             using (hash-value required)
@@ -453,44 +448,42 @@
              :message (format nil "absolute index ~D was evicted" absolute))))
 
 (defun %qpack-read-field-line (decoder octets start end base required)
-  "One field line representation: (values FIELD NEXT)."
-  (let ((octet (aref octets start))
-        (table (%qpack-table decoder))
+  "One field line representation (RFC 9204 §4.5): (values FIELD NEXT)."
+  (let ((table (%qpack-table decoder))
         (max-length (qpack-decoder-max-string-length decoder)))
     (flet ((field (entry never) (if never
                                     (list (car entry) (cdr entry) :index :never)
                                     (list (car entry) (cdr entry))))
-           (integer (bits) (%read-integer octets start bits end 'qpack-decompression-failed))
+           (integer (bits) (decode-prefix-integer octets start bits :end end))
            (value-at (position)
-             (%read-field-string octets position end 8 max-length 'qpack-decompression-failed)))
-      (cond
-        ((logbitp 7 octet)              ; 1Txxxxxx Indexed Field Line
-         (multiple-value-bind (index next) (integer 6)
-           (values (field (if (logbitp 6 octet)
-                              (%qpack-static-entry index 'qpack-decompression-failed)
+             (%read-field-string octets position end 8 max-length)))
+      (%prefix-case ((aref octets start) :width bits)
+        ("1Txxxxxx" (static)            ; §4.5.2 Indexed Field Line
+         (multiple-value-bind (index next) (integer bits)
+           (values (field (if static
+                              (%qpack-static-entry index)
                               (%qpack-dynamic-entry table (- base 1 index) required))
                           nil)
                    next)))
-        ((logbitp 6 octet)              ; 01NTxxxx Literal with Name Reference
-         (multiple-value-bind (index next) (integer 4)
-           (let ((name (car (if (logbitp 4 octet)
-                                (%qpack-static-entry index 'qpack-decompression-failed)
+        ("01NTxxxx" (never static)      ; §4.5.4 Literal with Name Reference
+         (multiple-value-bind (index next) (integer bits)
+           (let ((name (car (if static
+                                (%qpack-static-entry index)
                                 (%qpack-dynamic-entry table (- base 1 index) required)))))
              (multiple-value-bind (value next) (value-at next)
-               (values (field (cons name value) (logbitp 5 octet)) next)))))
-        ((logbitp 5 octet)              ; 001NHxxx Literal with Literal Name
-         (multiple-value-bind (name next)
-             (%read-field-string octets start end 4 max-length 'qpack-decompression-failed)
+               (values (field (cons name value) never) next)))))
+        ("001Nhxxx" (never)             ; §4.5.6 Literal with Literal Name
+         (multiple-value-bind (name next) (%read-field-string octets start end bits max-length)
            (multiple-value-bind (value next) (value-at next)
-             (values (field (cons name value) (logbitp 4 octet)) next))))
-        ((logbitp 4 octet)              ; 0001xxxx Indexed with Post-Base Index
-         (multiple-value-bind (index next) (integer 4)
+             (values (field (cons name value) never) next))))
+        ("0001xxxx" ()                  ; §4.5.3 Indexed with Post-Base Index
+         (multiple-value-bind (index next) (integer bits)
            (values (field (%qpack-dynamic-entry table (+ base index) required) nil) next)))
-        (t                              ; 0000Nxxx Literal with Post-Base Name Reference
-         (multiple-value-bind (index next) (integer 3)
+        ("0000Nxxx" (never)             ; §4.5.5 Literal with Post-Base Name Reference
+         (multiple-value-bind (index next) (integer bits)
            (let ((name (car (%qpack-dynamic-entry table (+ base index) required))))
              (multiple-value-bind (value next) (value-at next)
-               (values (field (cons name value) (logbitp 3 octet)) next)))))))))
+               (values (field (cons name value) never) next)))))))))
 
 (defun qpack-decode-field-section (decoder stream-id octets &key (start 0) end)
   "Decode the RFC 9204 encoded field section in OCTETS between START and END,
@@ -504,40 +497,41 @@
   (let ((end (or end (length octets)))
         (blocked (slot-value decoder 'blocked)))
     (handler-case
-        (multiple-value-bind (encoded position)
-            (%read-integer octets start 8 end 'qpack-decompression-failed)
-          (let ((required (%qpack-required-insert-count decoder encoded)))
-            (when (>= position end)
-              (error 'encoding-truncated-input :position position))
-            (multiple-value-bind (delta sign position)
-                (let ((sign (logbitp 7 (aref octets position))))
-                  (multiple-value-bind (delta next)
-                      (%read-integer octets position 7 end 'qpack-decompression-failed)
-                    (values delta sign next)))
-              (let ((base (if sign (- required delta 1) (+ required delta))))
-                (when (and sign (<= required delta))
-                  (error 'qpack-decompression-failed :message "negative Base"))
-                (when (> required (qpack-decoder-insert-count decoder))
-                  (unless (or (gethash stream-id blocked)
-                              (< (hash-table-count blocked) (qpack-decoder-blocked-streams decoder)))
-                    (error 'qpack-decompression-failed
-                           :message (format nil "more than ~D blocked streams"
-                                            (qpack-decoder-blocked-streams decoder))))
-                  (setf (gethash stream-id blocked) required)
-                  (return-from qpack-decode-field-section (values nil :blocked)))
-                (remhash stream-id blocked)
-                (let ((fields '()))
-                  (loop while (< position end)
-                        do (multiple-value-bind (field next)
-                               (%qpack-read-field-line decoder octets position end base required)
-                             (push field fields)
-                             (setf position next)))
-                  (when (plusp required)
-                    (encode-prefix-integer stream-id 7 :flags #x80
-                                                       :into (slot-value decoder 'instructions))
-                    (with-slots (known-received-count) decoder
-                      (setf known-received-count (max known-received-count required))))
-                  (values (nreverse fields) nil))))))
+        (%with-field-errors (qpack-decompression-failed)
+          (multiple-value-bind (encoded position)
+              (decode-prefix-integer octets start 8 :end end)
+            (let ((required (%qpack-required-insert-count decoder encoded)))
+              (when (>= position end)
+                (error 'encoding-truncated-input :position position))
+              (multiple-value-bind (delta sign position)
+                  (let ((sign (logbitp 7 (aref octets position))))
+                    (multiple-value-bind (delta next)
+                        (decode-prefix-integer octets position 7 :end end)
+                      (values delta sign next)))
+                (let ((base (if sign (- required delta 1) (+ required delta))))
+                  (when (and sign (<= required delta))
+                    (error 'qpack-decompression-failed :message "negative Base"))
+                  (when (> required (qpack-decoder-insert-count decoder))
+                    (unless (or (gethash stream-id blocked)
+                                (< (hash-table-count blocked) (qpack-decoder-blocked-streams decoder)))
+                      (error 'qpack-decompression-failed
+                             :message (format nil "more than ~D blocked streams"
+                                              (qpack-decoder-blocked-streams decoder))))
+                    (setf (gethash stream-id blocked) required)
+                    (return-from qpack-decode-field-section (values nil :blocked)))
+                  (remhash stream-id blocked)
+                  (let ((fields '()))
+                    (loop while (< position end)
+                          do (multiple-value-bind (field next)
+                                 (%qpack-read-field-line decoder octets position end base required)
+                               (push field fields)
+                               (setf position next)))
+                    (when (plusp required)
+                      (encode-prefix-integer stream-id 7 :flags #x80
+                                                         :into (slot-value decoder 'instructions))
+                      (with-slots (known-received-count) decoder
+                        (setf known-received-count (max known-received-count required))))
+                    (values (nreverse fields) nil)))))))
       (encoding-truncated-input ()
         (error 'qpack-decompression-failed :message "field section cut off")))))
 
