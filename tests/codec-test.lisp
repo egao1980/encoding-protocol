@@ -331,9 +331,9 @@
   (ok (eq :base32hex (normalize-encoding "base32-hex"))))
 
 (deftest find-encoding-resolves-known-names
-  (ok (eq :cp932 (find-encoding "Shift_JIS")))
-  (ok (eq :gbk (find-encoding "gb2312")))
-  (ok (eq :eucjp (find-encoding "EUC-JP")))
+  (ok (eq :shift-jis (find-encoding "Shift_JIS")))
+  (ok (eq :gb2312 (find-encoding "gb2312")))
+  (ok (eq :euc-jp (find-encoding "EUC-JP")))
   (ok (eq :cp932 (find-encoding "windows-31j")))
   (ok (eq :utf-8 (find-encoding :utf8)))
   (ok (eq :base64 (find-encoding "b64")))

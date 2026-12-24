@@ -9,7 +9,8 @@ Run from the repository root:
 
 Writes:
   src/single-byte-tables.lisp   core system: windows-125x, cp437, cp866, mac-roman, tis-620, cp874
-  src/cjk/*-table.lisp          encoding-protocol/{iso-2022-jp,big5,euc-kr,gb18030}: JIS X 0208, big5, euc-kr, cp949, gb18030
+  src/cjk/*-table.lisp          encoding-protocol/{iso-2022-jp,big5,euc-kr,gb18030}: JIS X 0208, big5, euc-kr, cp949, gb18030;
+                                shift_jis, cp932, euc_jp, JIS X 0212 (iso-2022-jp system), gb2312, gbk (gb18030 system)
   tests/fixtures/*.sexp         Python's answers, read by the Rove tests
 
 Each table is the decode table plus the encoder's exceptions ("overrides") to
@@ -391,6 +392,82 @@ def gb18030():
     return table, ovr, runs
 
 
+# Shift_JIS and CP932 (issue #8): two-byte table plus single octets #x80-#xFF
+# (half-width katakana; CP932 also 80, A0, FD-FF). Single octets decode through
+# a 128-entry table (DECODE-EXTRA in Lisp) and encode through one-octet
+# overrides of the two-byte table.
+def sjis_like(codec):
+    table = Dbcs(codec, lambda b: dec(b, codec))
+    single = [0] * 0x80
+    for b in range(0x80, 0x100):
+        text = dec(bytes([b]), codec)
+        if text is not None:
+            check(len(text) == 1 and 0 < ord(text) < 0x10000, f"{codec}: single {b:#x}")
+            check(not any(table.lookup(b, t) for t in range(0x100)),
+                  f"{codec}: {b:#x} is both a single octet and a lead")
+            single[b - 0x80] = ord(text)
+
+    def extra_dec(data, i):
+        cp = single[data[i] - 0x80]
+        return (cp, i + 1) if cp else None
+
+    python_map = python_encode_map(codec, ALL_CPS)
+    ovr = overrides(table.inverse, python_map)
+    inverse = apply_overrides(table.inverse, ovr)
+    verify_dbcs(codec, table, inverse, extra_dec)
+    return table, single, ovr
+
+
+# EUC-JP (issue #8): ASCII, 8E + half-width katakana (rows of the two-byte
+# table, lead 8E), JIS X 0208 (A1-FE A1-FE) and JIS X 0212 after 8F, which
+# decodes and encodes through its own table (DECODE-EXTRA / ENCODE-EXTRA).
+def euc_jp():
+    codec = "euc_jp"
+    table = Dbcs(codec, lambda b: dec(b, codec))
+    check(table.lookup(0x8F, 0xA1) == 0, "euc_jp: 8F row in the two-byte table")
+    j212 = Dbcs(codec, lambda b: dec(b"\x8f" + b, codec), range(0xA1, 0xFF))
+    python_map = python_encode_map(codec, ALL_CPS)
+    three = {}
+    for cp, out in python_map.items():
+        check(len(out) in (1, 2, 3), f"euc_jp: U+{cp:04X} -> {out!r}")
+        if len(out) == 3:
+            check(out[0] == 0x8F, f"euc_jp: U+{cp:04X} -> {out!r}")
+            three[cp] = out[1:]
+    plain = {cp: out for cp, out in python_map.items() if len(out) != 3}
+    ovr = overrides(table.inverse, plain)
+    inverse = apply_overrides(table.inverse, ovr)
+    ovr212 = overrides(j212.inverse, three)
+    inverse212 = apply_overrides(j212.inverse, ovr212)
+    # The Lisp encoder asks ENCODE-EXTRA only for code points the two-byte
+    # table has no entry for; an override that removes one stops it too.
+    removed = {cp for cp, packed in ovr if packed is None}
+
+    def extra_dec(data, i):
+        if data[i] != 0x8F:
+            return None
+        if i + 2 >= len(data):
+            return False
+        cp = j212.lookup(data[i + 1], data[i + 2])
+        return (cp, i + 3) if cp else False
+
+    def extra_enc(cp):
+        if cp in removed or cp not in inverse212:
+            return None
+        return b"\x8f" + inverse212[cp]
+
+    verify_dbcs(codec, table, inverse, extra_dec, extra_enc)
+    for b1 in range(0x100):
+        for b2 in range(0x100):
+            data = bytes([0x8F, b1, b2])
+            check(dbcs_model_decode(table, data, extra_dec) == dec(data, codec),
+                  f"euc_jp: three-byte {data.hex()}")
+    for data in (b"\x8e", b"\x8f", b"\x8f\xab", b"a\x8f", b"a\x8f\xab", b"\x8f\xab\xb1a",
+                 b"\x8e\xa1\x8f"):
+        check(dbcs_model_decode(table, data, extra_dec) == dec(data, codec),
+              f"euc_jp: {data.hex()}")
+    return table, ovr, j212, ovr212
+
+
 # ISO-2022-JP (RFC 1468): ASCII, JIS X 0201 Roman, JIS X 0208 (ESC $ @ / ESC $ B).
 ESC_ASCII, ESC_ROMAN, ESC_JIS, ESC_JIS_OLD = b"\x1b(B", b"\x1b(J", b"\x1b$B", b"\x1b$@"
 
@@ -652,6 +729,36 @@ def main():
     multi.append(("gb18030", table))
 
     write("tests/fixtures/multibyte.sexp", multibyte_fixture(multi))
+
+    # Issue #8, after the fixture above so its random draws stay as they were.
+    # Tested against tests/fixtures/strict-cjk.sexp (gen-strict-cjk-fixtures.py).
+    for stem, codec in (("shift-jis", "shift_jis"), ("cp932", "cp932")):
+        table, single, ovr = sjis_like(codec)
+        print(f"{codec}: {sum(1 for c in table.data if c)} pairs, "
+              f"{sum(1 for c in single if c)} single octets, {len(ovr)} overrides")
+        write(f"src/cjk/{stem}-table.lisp", HEADER + "\n"
+              + table_form(f"*{stem}-table*", table, ovr, f"{codec} two-byte table",
+                           (table.lead_min, table.lead_max), (table.trail_min, table.trail_max))
+              + "\n" + table_form(f"*{stem}-single-table*", single, [],
+                                  f"{codec}: single octets #x80-#xFF -> code point (0 = none)"))
+
+    for stem, codec in (("gb2312", "gb2312"), ("gbk", "gbk")):
+        table, ovr = plain_dbcs(codec)
+        print(f"{codec}: {sum(1 for c in table.data if c)} pairs, {len(ovr)} overrides")
+        write(f"src/cjk/{stem}-table.lisp", HEADER + "\n"
+              + table_form(f"*{stem}-table*", table, ovr, f"{codec} two-byte table",
+                           (table.lead_min, table.lead_max), (table.trail_min, table.trail_max)))
+
+    table, ovr, j212, ovr212 = euc_jp()
+    print(f"euc_jp: {sum(1 for c in table.data if c)} pairs, {len(ovr)} overrides; "
+          f"JIS X 0212 {sum(1 for c in j212.data if c)}, {len(ovr212)} overrides")
+    write("src/cjk/euc-jp-table.lisp", HEADER + "\n"
+          + table_form("*euc-jp-table*", table, ovr,
+                       "euc_jp two-byte table: 8E + katakana, JIS X 0208",
+                       (table.lead_min, table.lead_max), (table.trail_min, table.trail_max))
+          + "\n" + table_form("*jisx0212-table*", j212, ovr212,
+                              "JIS X 0212 as Python's euc_jp decodes it after 8F",
+                              (j212.lead_min, j212.lead_max), (j212.trail_min, j212.trail_max)))
 
 
 def multibyte_fixture(multi):
