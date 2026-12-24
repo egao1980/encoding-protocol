@@ -21,21 +21,6 @@
 (defvar *charset-systems-loading* '()
   "Charset systems the current thread is loading.")
 
-(defparameter *babel-tables*
-  '(("BABEL-ENCODINGS" . "*SUPPORTED-CHARACTER-ENCODINGS*")
-    ("BABEL-ENCODINGS" . "*CHARACTER-ENCODINGS*")
-    ("BABEL-ENCODINGS" . "*ABSTRACT-MAPPINGS*")
-    ("BABEL" . "*STRING-VECTOR-MAPPINGS*")
-    ("BABEL" . "*SIMPLE-BASE-STRING-VECTOR-MAPPINGS*"))
-  "Babel's global tables a charset system adds to (package . variable). Babel
-   reads each through its variable on every call.")
-
-(defun %babel-table-symbols ()
-  (loop for (package . name) in *babel-tables*
-        for symbol = (and (find-package package) (find-symbol name package))
-        when (and symbol (boundp symbol))
-          collect symbol))
-
 (defun %private-copy (value)
   (typecase value
     (hash-table (alexandria:copy-hash-table value))
@@ -115,7 +100,7 @@
                        :format-control "~A is already loading in this thread"
                        :format-arguments (list system)))
       (t
-       (let* ((symbols (cons '*charset-systems-loaded* (%babel-table-symbols)))
+       (let* ((symbols (cons '*charset-systems-loaded* (%babel-global-tables)))
               (tables (mapcar (lambda (symbol) (%private-copy (symbol-value symbol))) symbols))
               (failure nil))
          (progv symbols tables

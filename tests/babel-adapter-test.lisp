@@ -9,8 +9,15 @@
                               (asdf:system-relative-pathname "encoding-protocol" directory))))
 
 (defun mentions-babel-internals-p (path)
-  (let ((markers (list (concatenate 'string "babel" "::")
-                       (concatenate 'string "babel-encodings" "::"))))
+  "True when PATH names a Babel internal: a double-colon reference into
+   BABEL or BABEL-ENCODINGS, or one of those package names quoted (as
+   FIND-SYMBOL or INTERN take it). The markers are built in pieces so this
+   file does not match itself."
+  (let* ((quote-mark (string #\"))
+         (markers (list (concatenate 'string "bab" "el::")
+                        (concatenate 'string "bab" "el-encodings::")
+                        (concatenate 'string quote-mark "bab" "el" quote-mark)
+                        (concatenate 'string quote-mark "bab" "el-encodings" quote-mark))))
     (with-open-file (in path :external-format :utf-8)
       (loop for line = (read-line in nil nil)
             while line

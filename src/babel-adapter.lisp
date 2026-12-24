@@ -48,6 +48,16 @@
   "Names that have an abstract mapping in Babel."
   (alexandria:hash-table-keys babel-encodings::*abstract-mappings*))
 
+(defun %babel-global-tables ()
+  "Babel's global tables a charset system adds to, as symbols. Babel reads
+   each through its variable on every call, so a load can bind private
+   copies and publish them on success."
+  (list 'babel-encodings::*supported-character-encodings*
+        'babel-encodings::*character-encodings*
+        'babel-encodings::*abstract-mappings*
+        'babel::*string-vector-mappings*
+        #+sbcl 'babel::*simple-base-string-vector-mappings*))
+
 (defun %babel-string-vector-mappings ()
   "The concrete mappings Babel's string functions use."
   babel::*string-vector-mappings*)
