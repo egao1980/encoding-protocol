@@ -179,6 +179,7 @@ The multibyte charsets below are optional: each lives in its own secondary syste
 ```
 
 - Each system loads once per image, under a global lock: threads that meet big5 at the same time wait for the one load, and then all succeed. The load runs before any Babel call and writes nothing to `*standard-output*`. Babel's tables are updated all at once when the load succeeds, so other threads never see a half-registered charset, and a failed load leaves them as they were.
+- During that load the loading thread works on private copies of Babel's tables. A Babel encoding that another thread registers at that moment without going through `encoding-protocol` (a direct `babel-encodings` definition) is lost when the copies are published. Load such encodings before or after charset systems, or with `load-charsets` at start-up.
 - `*auto-load-charsets*` (default `t`) controls it. Bound to `nil`, nothing loads: `normalize-encoding` returns the system as a second value (`"big5"` → `:big5`, `"encoding-protocol/big5"`), and `encode` / `decode` signal `encoding-unknown-encoding` with that system in `encoding-unknown-encoding-system`.
 - The `load-charset-system` restart loads the system and retries, whatever `*auto-load-charsets*` says. The function of the same name invokes it, so it works as a handler:
 
