@@ -344,7 +344,7 @@ from python-hyper `hpack` 4.2.0 and `pylsqpack` 1.1.3 (ls-qpack), frozen by
 `tools/gen-header-fixtures.py`. The static and Huffman tables are generated from
 the RFC texts by `tools/gen-hpack-tables.py`.
 
-## Text streams over binary streams (0.18.0)
+## Text streams over binary streams (0.19.0)
 
 `encoding-protocol/text-stream` (Gray streams, via `trivial-gray-streams`)
 reads and writes characters over any stream of `(unsigned-byte 8)`, such as a
