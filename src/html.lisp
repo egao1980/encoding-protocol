@@ -164,36 +164,41 @@ HTML-PARSE-ISSUE (not an error: unhandled, decoding goes on)."
                          (progn (write-string decoded out) (setf i next))
                          (progn (write-char #\& out) (incf i))))))))))
 
+(defparameter *html-escape-sets*
+  '((:attribute (#\& . "&amp;") (#\" . "&quot;") (#\< . "&lt;"))
+    (:text (#\& . "&amp;") (#\< . "&lt;") (#\> . "&gt;"))
+    (:markupsafe (#\& . "&amp;") (#\< . "&lt;") (#\> . "&gt;")
+                 (#\" . "&#34;") (#\' . "&#39;"))
+    (:entity (#\& . "&amp;") (#\< . "&lt;") (#\> . "&gt;")
+             (#\" . "&quot;") (#\' . "&#39;")))
+  "ENCODE-HTML's escape sets: mode → alist of character → reference.")
+
 (defun encode-html (string &key attribute quotes stream)
   "STRING with the characters HTML gives meaning written as character
 references: & < > for text content, or with ATTRIBUTE & \" < for a
 double-quoted attribute value. QUOTES (text mode only) also escapes \" and ',
 so the result is safe in text and in a quoted attribute value: T (0.11.0) as
 &#34; and &#39; (markupsafe's spelling, Jinja's escape); :ENTITY (0.13.0) as
-&quot; and &#39; (mustache/spec, mustache.js). With STREAM: write there and
-return NIL; else return a new string."
+&quot; and &#39; (mustache/spec, mustache.js). The sets are in
+*HTML-ESCAPE-SETS*. With STREAM: write there and return NIL; else return a
+new string."
   (check-type string string)
-  (flet ((emit (out)
-           (if attribute
-               (loop for ch across string
-                     do (case ch
-                          (#\& (write-string "&amp;" out))
-                          (#\" (write-string "&quot;" out))
-                          (#\< (write-string "&lt;" out))
-                          (t (write-char ch out))))
-               (loop for ch across string
-                     do (case ch
-                          (#\& (write-string "&amp;" out))
-                          (#\< (write-string "&lt;" out))
-                          (#\> (write-string "&gt;" out))
-                          (#\" (cond ((null quotes) (write-char ch out))
-                                     ((eq quotes :entity) (write-string "&quot;" out))
-                                     (t (write-string "&#34;" out))))
-                          (#\' (if quotes (write-string "&#39;" out) (write-char ch out)))
-                          (t (write-char ch out)))))))
-    (if stream
-        (progn (emit stream) nil)
-        (with-output-to-string (out) (emit out)))))
+  (let ((set (cdr (assoc (cond (attribute :attribute)
+                               ((null quotes) :text)
+                               ((eq quotes :entity) :entity)
+                               (t :markupsafe))
+                         *html-escape-sets*)))
+        (n (length string)))
+    (flet ((emit (out)
+             (loop with i = 0
+                   for j = (or (position-if (lambda (c) (assoc c set)) string :start i) n)
+                   do (write-string string out :start i :end j)
+                   while (< j n)
+                   do (write-string (cdr (assoc (char string j) set)) out)
+                      (setf i (1+ j)))))
+      (if stream
+          (progn (emit stream) nil)
+          (with-output-to-string (out) (emit out))))))
 
 (defun %as-html-string (source)
   "SOURCE for the :HTML family as a string: a string, UTF-8 octets or a
