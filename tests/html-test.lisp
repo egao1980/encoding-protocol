@@ -177,6 +177,13 @@ signalled, in order."
   (ok (signals (encode-html 42) 'type-error))
   (ok (signals (encode #(1 2) :encoding :html) 'encoding-encode-error)))
 
+(deftest html-encode-runs
+  (ok (string= "" (encode-html "")))
+  (ok (string= "plain text" (encode-html "plain text")))
+  (ok (string= "&lt;&lt;a&amp;&amp;b&gt;" (encode-html "<<a&&b>")) "references at both ends")
+  (ok (string= "&quot;'&lt;>" (encode-html "\"'<>" :attribute t :quotes t))
+      "ATTRIBUTE ignores QUOTES and keeps >"))
+
 (deftest html-round-trip
   (let ((hostile "<script>alert(\"x\" & 'y')</script> &amp; &lt"))
     (ok (string= hostile (decode (encode hostile :encoding :html) :encoding :html)))
