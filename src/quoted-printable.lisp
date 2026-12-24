@@ -2,9 +2,6 @@
 
 ;;; RFC 2045 quoted-printable. COLUMNS nil = no soft wraps.
 
-(defun %qp-hex (n)
-  (char "0123456789ABCDEF" n))
-
 (defun %hex-digit-p (char)
   (or (char<= #\0 char #\9)
       (char<= #\A char #\F)
@@ -34,8 +31,8 @@
              (emit-encoded (byte)
                (need 3)
                (write-char #\= out)
-               (write-char (%qp-hex (ash byte -4)) out)
-               (write-char (%qp-hex (logand byte 15)) out)
+               (write-char (schar (%hex-digits nil) (ash byte -4)) out)
+               (write-char (schar (%hex-digits nil) (logand byte 15)) out)
                (incf col 3)))
       (loop for i from 0 below (length octets)
             for b = (aref octets i)
@@ -67,8 +64,7 @@
    its index) with the restarts CONTINUE (keep the \"=\"; the character's
    UTF-8 octets) and USE-VALUE (an octet or octet sequence in its place)."
   (let* ((n (length text))
-         (octets (make-array n :element-type '(unsigned-byte 8) :fill-pointer 0
-                               :adjustable t))
+         (octets (%octet-buffer n))
          (i 0))
     (labels ((blank-p (c) (or (char= c #\Space) (char= c #\Tab)))
              (blanks-end (from)
@@ -124,4 +120,4 @@
                    (t
                     (octet c)
                     (incf i))))))
-    (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+    (%take-octets octets)))

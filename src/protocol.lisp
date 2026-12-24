@@ -387,7 +387,7 @@
                 (:rle (%encode-rle (%source-octets value :encode)))
                 (:hpack-huffman
                  (coerce (hpack-huffman-encode (%source-octets value :encode))
-                         '(simple-array (unsigned-byte 8) (*)))))))
+                         '%octets)))))
     (%emit out stream)))
 
 (defun %decode-text (source encoding)
@@ -411,7 +411,7 @@
      (%decode-rle (%source-octets source :decode)))
     (:hpack-huffman
      (coerce (hpack-huffman-decode (%source-octets source :decode))
-             '(simple-array (unsigned-byte 8) (*))))))
+             '%octets))))
 
 (defgeneric decode (source &key encoding pad strict)
   (:documentation

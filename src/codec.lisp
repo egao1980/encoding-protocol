@@ -92,18 +92,12 @@
     (string (or (%host-string-to-octets source :utf-8)
                 (babel:string-to-octets source :encoding :utf-8)))
     (vector (if (every (lambda (b) (typep b '(unsigned-byte 8))) source)
-                (coerce source '(simple-array (unsigned-byte 8) (*)))
+                (coerce source '%octets)
                 (%not-octets source direction)))
     (stream (if (%character-stream-p source)
                 (%source-octets (alexandria:read-stream-content-into-string source) direction)
                 (alexandria:read-stream-content-into-byte-vector source)))
     (t (%not-octets source direction))))
-
-(defun %octets-as-string (octets)
-  "OCTETS as a string of one character per octet (code = octet), no transcoding."
-  (let ((string (make-string (length octets))))
-    (dotimes (i (length octets) string)
-      (setf (schar string i) (code-char (aref octets i))))))
 
 (defun %source-string (source &key (octets-as :latin-1))
   "SOURCE as text, for every family: a string as it is, a character stream
@@ -174,9 +168,7 @@
          (table (rfc4648-spec-table spec))
          (group (rfc4648-spec-group spec))
          (n (length string))
-         (out (make-array (ceiling (* n bits) 8)
-                          :element-type '(unsigned-byte 8)
-                          :fill-pointer 0))
+         (out (%octet-buffer (ceiling (* n bits) 8)))
          (acc 0)
          (have 0)
          (saw-pad nil)
@@ -232,17 +224,10 @@
                                        pad-count final want)))))
           ((plusp pad-count)
            (error 'encoding-decode-error :message "unexpected pad character")))))
-    (coerce out '(simple-array (unsigned-byte 8) (*)))))
+    (%take-octets out)))
 
 ;;; Base16 fast path (#25): typed loops over simple vectors with lookup
 ;;; tables. Other vectors are copied to a simple one first.
-
-(deftype %octet-vector () '(simple-array (unsigned-byte 8) (*)))
-
-(defmacro %hex-digits (lower)
-  `(if ,lower
-       (load-time-value (coerce "0123456789abcdef" 'simple-base-string) t)
-       (load-time-value (coerce "0123456789ABCDEF" 'simple-base-string) t)))
 
 (defun %base16-decode-table ()
   (load-time-value
@@ -263,7 +248,7 @@
     (values start end)))
 
 (defun %encode-base16-simple (octets start end lower)
-  (declare (type %octet-vector octets) (type fixnum start end)
+  (declare (type %octets octets) (type fixnum start end)
            (optimize speed (safety 0)))
   (let ((digits (%hex-digits lower))
         (out (make-string (* 2 (- end start))))
@@ -275,24 +260,6 @@
                      (schar out (1+ j)) (schar digits (logand b 15)))
                (incf j 2)))
     out))
-
-(defun %simple-octet-range (value start end)
-  "VALUE[START, END) as (values simple-octet-vector start end). Copies only
-   when VALUE is not a simple octet vector; an element that is not an octet
-   signals ENCODING-ENCODE-ERROR."
-  (if (typep value '%octet-vector)
-      (values value start end)
-      (let ((v (make-array (- end start) :element-type '(unsigned-byte 8))))
-        (if (typep value '(vector (unsigned-byte 8)))
-            (replace v value :start2 start :end2 end)
-            (loop for i from start below end
-                  for j from 0
-                  for b = (aref value i)
-                  do (if (typep b '(unsigned-byte 8))
-                         (setf (aref v j) b)
-                         (error 'encoding-encode-error
-                                :message "cannot treat value as octets"))))
-        (values v 0 (- end start)))))
 
 (defun %encode-base16 (octets &key (start 0) end lower)
   (multiple-value-bind (start end) (%check-bounds octets start end)

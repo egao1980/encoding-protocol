@@ -68,12 +68,8 @@
         (values (if huffman
                     (let ((decoded (hpack-huffman-decode octets :start body :end stop
                                                                 :error-type error-type)))
-                      (map 'string #'code-char decoded))
-                    (let ((string (make-string length)))
-                      (loop for i from body below stop
-                            for j from 0
-                            do (setf (char string j) (code-char (aref octets i))))
-                      string))
+                      (%octets-as-string decoded))
+                    (%octets-as-string octets :start body :end stop))
                 stop)))))
 
 (defun %read-integer (octets start prefix-bits end error-type)
