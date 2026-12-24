@@ -50,36 +50,83 @@
                  do (vector-push-extend (char-code char) into))))
     into))
 
-(defun %read-field-string (octets start end prefix-bits max-length error-type)
-  "String literal at START: (values STRING NEXT). Running out of input signals
-   ENCODING-TRUNCATED-INPUT; a length above MAX-LENGTH or bad Huffman data
-   signals ERROR-TYPE."
+(defmacro %with-field-errors ((class) &body body)
+  "Run BODY; a decode error other than ENCODING-TRUNCATED-INPUT is signalled
+   again as CLASS, the condition of the stream or block being read. Helpers
+   signal plain ENCODING-DECODE-ERROR; each public entry names its class here."
+  `(handler-bind ((encoding-decode-error
+                    (lambda (e)
+                      (unless (or (typep e 'encoding-truncated-input) (typep e ',class))
+                        (error ',class :message (encoding-error-message e)
+                                       :position (encoding-decode-error-position e)
+                                       :cause e)))))
+     ,@body))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun %prefix-pattern (pattern)
+    "Parse an RFC 7541 / RFC 9204 bit pattern such as \"01NTxxxx\":
+     (values FIXED-BITS FIXED-VALUE FLAG-BITS WIDTH). Leading 0 / 1 must match;
+     upper-case letters are flag bits (their bit numbers in FLAG-BITS); the
+     trailing h / x run is the prefix integer of WIDTH bits. h is a string
+     literal's Huffman flag, read by the string reader as part of its prefix."
+    (unless (and (stringp pattern) (= 8 (length pattern)))
+      (error "prefix pattern ~S is not 8 characters" pattern))
+    (let* ((fixed (or (position-if-not (lambda (c) (find c "01")) pattern) 8))
+           (prefix (or (position-if (lambda (c) (find c "hx")) pattern) 8))
+           (flags (loop for i from fixed below prefix
+                        unless (upper-case-p (char pattern i))
+                          do (error "prefix pattern ~S: ~C is not a flag letter"
+                                    pattern (char pattern i))
+                        collect (- 7 i))))
+      (unless (every (lambda (c) (find c "hx")) (subseq pattern prefix))
+        (error "prefix pattern ~S: the prefix must be the trailing bits" pattern))
+      (values fixed
+              (if (zerop fixed) 0 (parse-integer pattern :end fixed :radix 2))
+              flags
+              (- 8 prefix)))))
+
+(defmacro %prefix-case ((octet &key (width (gensym "WIDTH"))) &body clauses)
+  "Dispatch on OCTET by RFC bit patterns, first match wins. A clause is
+   (PATTERN (FLAG-VAR ...) . BODY): see %PREFIX-PATTERN. Each FLAG-VAR is
+   bound to its flag bit as a boolean, in pattern order, and WIDTH to the
+   prefix width, so the pattern and the width cannot drift apart. No match
+   signals ENCODING-DECODE-ERROR."
+  (let ((o (gensym "OCTET")))
+    `(let ((,o ,octet))
+       (cond
+         ,@(loop for (pattern vars . body) in clauses
+                 collect (multiple-value-bind (fixed value flags bits) (%prefix-pattern pattern)
+                           (unless (= (length vars) (length flags))
+                             (error "prefix pattern ~S has ~D flags, ~S names ~D"
+                                    pattern (length flags) vars (length vars)))
+                           `((= (ldb (byte ,fixed ,(- 8 fixed)) ,o) ,value)
+                             (let ((,width ,bits)
+                                   ,@(mapcar (lambda (v b) `(,v (logbitp ,b ,o))) vars flags))
+                               (declare (ignorable ,width))
+                               ,@body))))
+         (t (error 'encoding-decode-error
+                   :message (format nil "octet #x~2,'0X matches no representation" ,o)))))))
+
+(defun %read-field-string (octets start end prefix-bits max-length)
+  "String literal at START: (values STRING NEXT). PREFIX-BITS counts the H
+   flag. Running out of input signals ENCODING-TRUNCATED-INPUT; a length above
+   MAX-LENGTH or bad Huffman data signals ENCODING-DECODE-ERROR."
   (when (>= start end)
     (error 'encoding-truncated-input :position start :message "string literal: no octets"))
   (let ((huffman (logbitp (1- prefix-bits) (aref octets start))))
     (multiple-value-bind (length body)
-        (%read-integer octets start (1- prefix-bits) end error-type)
+        (decode-prefix-integer octets start (1- prefix-bits) :end end)
       (when (> length max-length)
-        (error error-type :message (format nil "string literal of ~D octets, limit ~D"
-                                           length max-length)))
+        (error 'encoding-decode-error
+               :position start
+               :message (format nil "string literal of ~D octets, limit ~D" length max-length)))
       (let ((stop (+ body length)))
         (when (> stop end)
           (error 'encoding-truncated-input :position start :message "string literal: truncated"))
         (values (if huffman
-                    (let ((decoded (hpack-huffman-decode octets :start body :end stop
-                                                                :error-type error-type)))
-                      (%octets-as-string decoded))
+                    (%octets-as-string (hpack-huffman-decode octets :start body :end stop))
                     (%octets-as-string octets :start body :end stop))
                 stop)))))
-
-(defun %read-integer (octets start prefix-bits end error-type)
-  "DECODE-PREFIX-INTEGER, with overflow as ERROR-TYPE. Truncation stays
-   ENCODING-TRUNCATED-INPUT."
-  (handler-bind ((encoding-decode-error
-                   (lambda (e)
-                     (unless (or (typep e 'encoding-truncated-input) (typep e error-type))
-                       (error error-type :message (encoding-error-message e))))))
-    (decode-prefix-integer octets start prefix-bits :end end)))
 
 ;;; Static tables: exact (NAME . VALUE) and name-only lookups.
 
