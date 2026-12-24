@@ -1,30 +1,56 @@
 ---
 system: encoding-protocol
 test-system: encoding-protocol/tests
-brief: ../cl-stack/docs/capabilities/encoding-protocol.md
 ---
 
-# LEB128 (encoding-protocol#57)
+# Japanese and Chinese charsets match Python (issue #8)
 
-Implement the brief's **LEB128** row in the core `encoding-protocol` system
-(a new `src/leb128.lisp`, exported from the package), graded by
-`tests/leb128-test.lisp`:
+https://github.com/egao1980/encoding-protocol/issues/8
 
-- `encode-uleb128`, `encode-sleb128` `(value &key bits into)`: minimal
-  encoding appended to INTO (octet vector with a fill pointer, fresh when NIL),
-  returned. Out-of-range VALUE for BITS (or negative for unsigned):
-  `encoding-encode-error`, nothing appended.
-- `decode-uleb128`, `decode-sleb128` `(octets start &key end bits)`:
-  `(values integer next-index)`. BITS NIL = unbounded. With BITS: at most
-  ceil(BITS/7) octets; unused bits of the last octet must be zero (unsigned) or
-  copies of the sign bit (signed). Any `(vector (unsigned-byte 8))`.
-- Conditions in `src/conditions.lisp`: `leb128-decode-error`
-  (`encoding-decode-error`; readers `leb128-decode-error-position`, the index
-  of the integer's first octet, and `leb128-decode-error-bits`),
-  `leb128-too-long`, `leb128-too-large`, and `leb128-truncated`, which is both
-  a `leb128-decode-error` and an `encoding-truncated-input` (its
-  `encoding-truncated-input-position` is the same start index).
-- Fast on SBCL for the common bounded case (fixnum arithmetic when BITS <= 56
-  or so); no consing beyond the result on encode into a supplied vector.
-- README: a LEB128 section next to prefixed integers; bump the system version
-  to 0.16.0.
+Today `shift_jis` resolves to Babel's `:cp932`, `gb2312` to `:gbk` and
+`euc-jp` to Babel's `:eucjp`. None of the five matches Python: Babel's CP932
+maps 81 60 to U+301C (Python cp932: U+FF5E) and has no U+0080; Babel's EUC-JP
+has no JIS X 0212; GBK and GB2312 differ from Python on many code points.
+
+## Locked decisions
+
+- **One encoding per Python codec, by name.** No strict flag on
+  `encode` / `decode`. Five canonical keywords, each equal to Python's codec of
+  the same name on every BMP code point and every octet sequence:
+
+  | Keyword | Python codec | Names (`normalize-encoding` / `find-encoding`) |
+  |---|---|---|
+  | `:shift-jis` | `shift_jis` | `shift_jis` `shift-jis` `shiftjis` `sjis` `s_jis` `x-sjis` `csshiftjis` |
+  | `:cp932` | `cp932` | `cp932` `932` `ms932` `mskanji` `ms_kanji` `windows-31j` `cswindows31j` |
+  | `:gb2312` | `gb2312` | `gb2312` `csgb2312` `gb2312-80` `gb2312-1980` `euc-cn` `euccn` `x-euc-cn` `eucgb2312_cn` `chinese` `csiso58gb231280` `iso-ir-58` |
+  | `:gbk` | `gbk` | `gbk` `x-gbk` `cp936` `936` `ms936` `windows-936` |
+  | `:euc-jp` | `euc_jp` | `euc-jp` `eucjp` `x-euc-jp` `ujis` `u-jis` `cseucpkdfmtjapanese` |
+
+  The keyword `:eucjp` names `:euc-jp` too (same lookup key). Babel's own
+  `:eucjp` / `:cp932` / `:gbk` mappings are no longer what these names
+  resolve to; ours replace them (registered with Babel like `:big5`, kept off
+  `babel-encodings:list-character-encodings` per `*private-babel-encodings*`).
+- **Errors as today.** An unencodable character is `encoding-transcode-error`
+  naming `U+XXXX` and its index; an invalid or truncated sequence is
+  `encoding-transcode-error`. Restarts unchanged.
+- **Tables generated from Python.** Extend `tools/gen-charsets.py` (model
+  checked against Python over every sequence before it writes, as for big5 /
+  gb18030). Tables follow the existing on-demand system pattern
+  (`*optional-charsets*`, a secondary system each, all pulled in by
+  `encoding-protocol/cjk`).
+- **Mail labels.** WHATWG maps the label `shift_jis` to windows-31j and
+  `gb2312` to GBK. That mapping belongs to the caller (mail-protocol /
+  mime-protocol), not here. No backward-compat aliases: the implementing lane
+  fixes its own dependents in the same work (search
+  `gh search code shift_jis --owner egao1980`: mail-protocol, mime-protocol,
+  xml-protocol, http-protocol tests, cl-stack-demos `harness/text-non-bmp`).
+- **Docs.** README charset table and the paragraph under it; the
+  "Charset names" row of `cl-stack/docs/capabilities/encoding-protocol.md`
+  in a separate docs PR. Minor version bump (names resolve differently).
+
+## Acceptance
+
+`tests/strict-cjk-test.lisp` (fixtures `tests/fixtures/strict-cjk.sexp`, from
+`tools/gen-strict-cjk-fixtures.py`, Python 3.12), plus the updated
+`charset-alias` and `find-encoding-resolves-known-names`. All other tests stay
+green. At contract time 52 of 649 cases failed, all in those tests.

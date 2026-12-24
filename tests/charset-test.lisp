@@ -29,11 +29,11 @@
 
 (deftest-parametrize charset-alias
     ((name canonical)
-     ("shift_jis" :cp932) ("Shift-JIS" :cp932) ("x-sjis" :cp932) ("ms_kanji" :cp932)
-     ("euc-jp" :eucjp) ("x-euc-jp" :eucjp) ("ujis" :eucjp)
-     ("gb2312" :gbk) ("euc-cn" :gbk) ("ms936" :gbk) ("csGB2312" :gbk)
+     ("shift_jis" :shift-jis) ("Shift-JIS" :shift-jis) ("x-sjis" :shift-jis) ("ms_kanji" :cp932)
+     ("euc-jp" :euc-jp) ("x-euc-jp" :euc-jp) ("ujis" :euc-jp)
+     ("gb2312" :gb2312) ("euc-cn" :gb2312) ("ms936" :gbk) ("csGB2312" :gb2312)
      ("csKOI8R" :koi8-r) ("latin2" :iso-8859-2) ("ISO_8859-1" :iso-8859-1)
-     ("windows-1251" :cp1251) ("utf8" :utf-8) (:shift_jis :cp932))
+     ("windows-1251" :cp1251) ("utf8" :utf-8) (:shift_jis :shift-jis))
   (ok (eq canonical (normalize-encoding name))))
 
 (deftest-parametrize charset-unencodable
