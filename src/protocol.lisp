@@ -62,14 +62,6 @@
                  (:koi8-r "koi8-r" "cskoi8r")
                  (:koi8-u "koi8-u")
                  (:koi8-ru "koi8-ru")
-                 ;; Babel's CP932 is the Shift_JIS mail clients send (Windows-31J).
-                 (:cp932 "shift_jis" "shift-jis" "sjis" "x-sjis" "ms_kanji"
-                         "csshiftjis" "windows-31j" "cswindows31j" "cp932" "ms932" "mskanji")
-                 (:eucjp "euc-jp" "eucjp" "x-euc-jp" "ujis" "u-jis"
-                         "cseucpkdfmtjapanese")
-                 ;; GBK is a superset of GB2312 (EUC-CN): same octets for GB2312 text.
-                 (:gbk "gb2312" "csgb2312" "gb2312-80" "euc-cn" "euccn" "x-euc-cn"
-                       "chinese" "gbk" "x-gbk" "cp936" "ms936" "windows-936")
                  ;; Single-byte charsets defined here (single-byte-charsets.lisp).
                  (:cp1250 "windows-1250" "cp1250" "x-cp1250" "1250")
                  (:cp1253 "windows-1253" "cp1253" "x-cp1253" "1253")
@@ -90,7 +82,16 @@
                  ;; Mail labelled ks_c_5601-1987 is CP949 (WHATWG agrees).
                  (:cp949 "cp949" "949" "ms949" "uhc" "windows-949" "ks_c_5601-1987" "ks_c_5601-1989"
                          "ks_c_5601" "ksc5601" "korean" "csksc56011987" "iso-ir-149")
-                 (:gb18030 "gb18030" "gb18030-2000"))
+                 (:gb18030 "gb18030" "gb18030-2000")
+                 ;; One encoding per Python codec (#8): shift_jis is not cp932,
+                 ;; gb2312 is not gbk. WHATWG's label mapping (shift_jis →
+                 ;; windows-31j, gb2312 → GBK) is the caller's to apply.
+                 (:shift-jis "shift_jis" "shift-jis" "shiftjis" "sjis" "s_jis" "x-sjis" "csshiftjis")
+                 (:cp932 "cp932" "932" "ms932" "mskanji" "ms_kanji" "windows-31j" "cswindows31j")
+                 (:euc-jp "euc-jp" "eucjp" "x-euc-jp" "ujis" "u-jis" "cseucpkdfmtjapanese")
+                 (:gb2312 "gb2312" "csgb2312" "gb2312-80" "gb2312-1980" "euc-cn" "euccn" "x-euc-cn"
+                          "eucgb2312_cn" "chinese" "csiso58gb231280" "iso-ir-58")
+                 (:gbk "gbk" "x-gbk" "cp936" "936" "ms936" "windows-936"))
           do (dolist (name names)
                (setf (gethash (%encoding-key name) table) target)))
     table)
@@ -101,9 +102,24 @@
     (:big5 . "encoding-protocol/big5")
     (:euc-kr . "encoding-protocol/euc-kr")
     (:cp949 . "encoding-protocol/euc-kr")
-    (:gb18030 . "encoding-protocol/gb18030"))
+    (:gb18030 . "encoding-protocol/gb18030")
+    (:shift-jis . "encoding-protocol/iso-2022-jp")
+    (:cp932 . "encoding-protocol/iso-2022-jp")
+    (:euc-jp . "encoding-protocol/iso-2022-jp")
+    (:gb2312 . "encoding-protocol/gb18030")
+    (:gbk . "encoding-protocol/gb18030"))
   "Charset keyword → ASDF system that registers it with Babel when loaded.
    encoding-protocol/cjk depends on all of them.")
+
+(defparameter *babel-charset-names*
+  '((:cp932 . :cp932-python) (:gbk . :gbk-python))
+  "Canonical keyword → the name our encoding has in Babel, where Babel has its
+   own encoding of that name (a different table, #8). Babel's :CP932 and :GBK
+   stay as they are for other libraries; ENCODE / DECODE use ours.")
+
+(defun %babel-name (encoding)
+  "The Babel encoding name for the canonical keyword ENCODING."
+  (or (cdr (assoc encoding *babel-charset-names*)) encoding))
 
 (defvar *auto-load-charsets* t
   "True (the default): ENCODE, DECODE and NORMALIZE-ENCODING load the ASDF
@@ -151,14 +167,17 @@
           table))))
 
 (defun %babel-encoding-p (encoding)
-  "True when ENCODING is a Babel encoding name or alias keyword."
+  "True when ENCODING is a Babel encoding name or alias keyword, ours (see
+   *BABEL-CHARSET-NAMES*) for the names we define."
   (and (keywordp encoding)
-       (let ((name (gethash (%encoding-key encoding) (%babel-encoding-names))))
-         (and name
-              (or (eq name encoding)
-                  (member encoding (babel-encodings:enc-aliases
-                                    (babel-encodings:get-character-encoding name))))
-              t))))
+       (let ((encoding (%babel-name encoding)))
+         (or (and (member encoding *private-babel-encodings*) t)
+             (let ((name (gethash (%encoding-key encoding) (%babel-encoding-names))))
+               (and name
+                    (or (eq name encoding)
+                        (member encoding (babel-encodings:enc-aliases
+                                          (babel-encodings:get-character-encoding name))))
+                    t))))))
 
 (defun %missing-charset-system (encoding)
   "ASDF system that would define charset ENCODING, when Babel lacks it."
@@ -212,8 +231,11 @@
 (defun normalize-encoding (encoding)
   "Canonical keyword for ENCODING (string, symbol or NIL).
    Names match case-insensitively and ignore punctuation, so \"Shift_JIS\",
-   \"shift-jis\" and :SJIS are one name. Charset aliases resolve to the Babel
-   encoding (\"shift_jis\" → :CP932, \"gb2312\" → :GBK). An unknown name comes
+   \"shift-jis\" and :SJIS are one name. Charset aliases resolve to one
+   encoding per Python codec (\"shift_jis\" → :SHIFT-JIS, \"windows-31j\" →
+   :CP932, \"gb2312\" → :GB2312). :CP932 and :GBK are this library's
+   encodings: pass them to ENCODE / DECODE, not to Babel, whose own :CP932 and
+   :GBK differ from Python's. An unknown name comes
    back as its keyword when that symbol already exists, else as the name
    upcased and trimmed, a string: no symbol is interned, so ENCODING may come
    from untrusted input (0.13.0; before, a new keyword). ENCODE / DECODE
@@ -298,7 +320,7 @@
   (loop for i from 0
         for ch across string
         unless (handler-case
-                   (progn (babel:string-to-octets (string ch) :encoding encoding) t)
+                   (progn (babel:string-to-octets (string ch) :encoding (%babel-name encoding)) t)
                  ;; Not only CHARACTER-CODING-ERROR: Babel 0.5.0 signals
                  ;; (ERROR T …) for KOI8 and TYPE-ERROR for CP932 / EUC-JP (#9).
                  (error () nil))
@@ -310,7 +332,7 @@
   ;; Locate the character ourselves and report it.
   (or (%host-string-to-octets string encoding)
       (handler-case
-          (babel:string-to-octets string :encoding encoding)
+          (babel:string-to-octets string :encoding (%babel-name encoding))
         (error (e)
           (let ((index (%unencodable-index string encoding)))
             (error 'encoding-transcode-error
@@ -325,7 +347,7 @@
 (defun %babel-octets-to-string (octets encoding)
   (or (%host-octets-to-string octets encoding)
       (handler-case
-          (babel:octets-to-string octets :encoding encoding)
+          (babel:octets-to-string octets :encoding (%babel-name encoding))
         (babel-encodings:character-coding-error (e)
           (error 'encoding-transcode-error
                  :encoding encoding

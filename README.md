@@ -129,7 +129,7 @@ For process output, terminals and other byte streams that may hold bad bytes or 
 
 ## Charsets
 
-`:encoding` takes a keyword or a MIME / IANA charset name. Matching ignores case and punctuation (`"Shift_JIS"`, `"shift-jis"` and `:sjis` are one name), and `normalize-encoding` returns the Babel encoding:
+`:encoding` takes a keyword or a MIME / IANA charset name. Matching ignores case and punctuation (`"Shift_JIS"`, `"shift-jis"` and `:sjis` are one name), and `normalize-encoding` returns the canonical keyword (a Babel encoding name, except `:cp932` and `:gbk`; see below):
 
 | Babel encoding | Names (with Python's aliases) |
 |----------------|-------------------------------|
@@ -138,9 +138,6 @@ For process output, terminals and other byte streams that may hold bad bytes or 
 | `:iso-8859-1` … `:iso-8859-16` | `iso-8859-N` `iso_8859-N` `latin1`…`latin10` `l1`… `cyrillic` `arabic` `greek` `hebrew` `thai` (no `-12`) |
 | `:cp1251` / `:cp1252` | `windows-1251` / `windows-1252` |
 | `:koi8-r` / `:koi8-u` / `:koi8-ru` | `koi8-r` `cskoi8r` / `koi8-u` / `koi8-ru` |
-| `:cp932` | `shift_jis` `sjis` `x-sjis` `ms_kanji` `csshiftjis` `windows-31j` `cp932` `ms932` |
-| `:eucjp` | `euc-jp` `x-euc-jp` `ujis` `cseucpkdfmtjapanese` |
-| `:gbk` | `gb2312` `csgb2312` `euc-cn` `x-euc-cn` `chinese` `gbk` `cp936` `ms936` `windows-936` |
 | `:ebcdic-us` / `:ebcdic-international` | `ibm-037` |
 | `:cp1250` `:cp1253` … `:cp1258` | `windows-125N` `cp125N` `x-cp125N` |
 | `:cp437` | `cp437` `ibm437` `437` `cspc8codepage437` (legacy ZIP names) |
@@ -151,11 +148,12 @@ For process output, terminals and other byte streams that may hold bad bytes or 
 `normalize-encoding` never interns (0.13.0): an unknown name comes back as its keyword when that symbol already exists, else as the upcased, trimmed string, and `encode` / `decode` name that value in `encoding-unknown-encoding`. Before 0.13.0 it interned a new keyword. To test whether a name is known (a MIME `charset` parameter, an HTTP header) use `find-encoding` (0.6.0): the same canonical keyword, or `nil` when no encoding has that name, and it never interns a symbol. It loads an optional charset's system like `normalize-encoding`.
 
 ```lisp
-(find-encoding "Shift_JIS")        ; => :CP932
+(find-encoding "Shift_JIS")        ; => :SHIFT-JIS
+(find-encoding "windows-31j")      ; => :CP932
 (find-encoding "x-no-such-charset") ; => NIL, nothing interned
 ```
 
-`shift_jis` decodes and encodes as Windows-31J (CP932), the variant mail clients send. `gb2312` uses GBK, a superset: GB2312 text gives the same octets. Babel's EUC-JP has no JIS X 0212, so `é` does not encode (Python gives three octets).
+Each Japanese and Chinese name is the Python codec of that name (0.18.0): `shift_jis` is not `cp932` (Windows-31J), `gb2312` is not `gbk`. `81 60` is `〜` (U+301C) in Shift_JIS and `～` (U+FF5E) in CP932; `①` and the other NEC / IBM rows are CP932 only; `測` is GBK only; `é` is three octets of JIS X 0212 in EUC-JP. Before 0.18.0, `shift_jis` meant Babel's CP932, `gb2312` Babel's GBK and `euc-jp` Babel's EUC-JP, none of which matched Python. Mail and the web label Windows-31J text `shift_jis` and GBK text `gb2312` (WHATWG maps those labels to the supersets): that mapping is the caller's (a MIME or HTTP layer), not this library's. `:cp932` and `:gbk` are this library's encodings, registered with Babel under other names: pass them to `encode` / `decode`. Babel's own `:cp932` and `:gbk` stay as they are for other libraries.
 
 The multibyte charsets below are optional: each lives in its own secondary system, loaded on first use.
 
@@ -166,8 +164,13 @@ The multibyte charsets below are optional: each lives in its own secondary syste
 | `:euc-kr` | `euc-kr` `euckr` `cseuckr` | `encoding-protocol/euc-kr` | 95 KB (with cp949) |
 | `:cp949` | `ks_c_5601-1987` `ks_c_5601` `uhc` `windows-949` `korean` `ms949` `csksc56011987` | `encoding-protocol/euc-kr` | |
 | `:gb18030` | `gb18030` `gb18030-2000` | `encoding-protocol/gb18030` | 73 KB |
+| `:shift-jis` | `shift_jis` `shift-jis` `shiftjis` `sjis` `s_jis` `x-sjis` `csshiftjis` | `encoding-protocol/iso-2022-jp` | 160 KB more (shift_jis, cp932, euc-jp) |
+| `:cp932` | `cp932` `932` `ms932` `mskanji` `ms_kanji` `windows-31j` `cswindows31j` | `encoding-protocol/iso-2022-jp` | |
+| `:euc-jp` | `euc-jp` `eucjp` `x-euc-jp` `ujis` `u-jis` `cseucpkdfmtjapanese` | `encoding-protocol/iso-2022-jp` | |
+| `:gb2312` | `gb2312` `csgb2312` `gb2312-80` `gb2312-1980` `euc-cn` `euccn` `x-euc-cn` `eucgb2312_cn` `chinese` `csiso58gb231280` `iso-ir-58` | `encoding-protocol/gb18030` | 90 KB more (gb2312, gbk) |
+| `:gbk` | `gbk` `x-gbk` `cp936` `936` `ms936` `windows-936` | `encoding-protocol/gb18030` | |
 
-`encoding-protocol/cjk` depends on all four, for code that wants every charset up front.
+The Japanese charsets share `encoding-protocol/iso-2022-jp` and the Chinese ones `encoding-protocol/gb18030`, as `cp949` shares `encoding-protocol/euc-kr`: the first use of any of them loads the whole system. `encoding-protocol/cjk` depends on all four systems, for code that wants every charset up front.
 
 ### Loading on demand
 
@@ -205,11 +208,13 @@ An image saved with `save-lisp-and-die` may have no ASDF, or no sources, at run 
 
 ### Charset details
 
-These charsets are Babel encodings registered by this library, so `babel:string-to-octets` / `octets-to-string` accept them too. Each one matches the Python codec of the same name, octet for octet: the tables are generated from Python's codecs by `tools/gen-charsets.py` (`uv run --no-project tools/gen-charsets.py`), which checks its model of each decoder and encoder against Python over every single octet, every two-octet sequence and every code point before it writes anything. Details:
+These charsets are Babel encodings registered by this library, so `babel:string-to-octets` / `octets-to-string` accept them too (`:cp932` and `:gbk` under `:cp932-python` / `:gbk-python`, since Babel has its own of those names). Each one matches the Python codec of the same name, octet for octet: the tables are generated from Python's codecs by `tools/gen-charsets.py` (`uv run --no-project tools/gen-charsets.py`), which checks its model of each decoder and encoder against Python over every single octet, every two-octet sequence and every code point before it writes anything. Details:
 
 - `iso-2022-jp` is stateful: ASCII, JIS X 0201 Roman (`¥`, `‾`) and JIS X 0208, switched with `ESC ( B`, `ESC ( J` and `ESC $ B`. Encoding switches mode only when it has to and always ends in ASCII. Decoding also takes `ESC $ @`, `ESC $ ( B` and `ESC & @ ESC $ B`, and passes control characters through in every mode, as Python does. Half-width katakana does not encode (Python's `iso2022_jp` refuses it too).
 - `euc-kr` is KS X 1001 and encodes the other Hangul syllables as KS X 1001:1998 eight-octet make-up sequences, like Python's `euc_kr`. Mail labelled `ks_c_5601-1987` is really CP949 (Outlook), so those names map to `:cp949`.
 - `gb18030` covers all of Unicode: two-octet GBK forms, four-octet BMP ranges and four-octet supplementary planes.
+- `shift_jis` is JIS X 0208 plus single-octet half-width katakana (`A1`–`DF`); `¥` and `‾` encode to `5C` and `7E`, which decode as `\` and `~`. `cp932` adds the NEC and IBM rows, user-defined rows `F0`–`F9` and single octets `80`, `A0`, `FD`–`FF`, and encodes each duplicated character to the octets Python picks.
+- `euc-jp` is JIS X 0208, `8E` + half-width katakana and `8F` + JIS X 0212. `gb2312` is EUC-CN only; `gbk` is Python's GBK table, which differs from the two-octet part of `gb18030`.
 - `cp1258` maps the Windows table only; it does not compose or decompose Vietnamese tone marks.
 
 Not supported: `big5-hkscs`, `hz`, `utf-7`, `iso-2022-jp-2`, `iso-2022-kr`, and anything else Babel lacks.

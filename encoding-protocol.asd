@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.17.7"
+  :version "0.18.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -34,12 +34,16 @@
 ;;; eagerly, e.g. before SAVE-LISP-AND-DIE.
 
 (defsystem "encoding-protocol/iso-2022-jp"
-  :description "ISO-2022-JP for encoding-protocol (Babel encoding)"
+  :description "ISO-2022-JP, Shift_JIS, CP932 and EUC-JP for encoding-protocol (Babel encodings)"
   :depends-on ("encoding-protocol")
   :serial t
   :pathname "src/cjk"
   :components ((:file "jisx0208-table")
-               (:file "iso-2022-jp")))
+               (:file "iso-2022-jp")
+               (:file "shift-jis-table")
+               (:file "cp932-table")
+               (:file "euc-jp-table")
+               (:file "japanese")))
 
 (defsystem "encoding-protocol/big5"
   :description "Big5 for encoding-protocol (Babel encoding)"
@@ -59,16 +63,19 @@
                (:file "euc-kr")))
 
 (defsystem "encoding-protocol/gb18030"
-  :description "GB18030 for encoding-protocol (Babel encoding)"
+  :description "GB18030, GB2312 and GBK for encoding-protocol (Babel encodings)"
   :depends-on ("encoding-protocol")
   :serial t
   :pathname "src/cjk"
   :components ((:file "gb18030-table")
-               (:file "gb18030")))
+               (:file "gb18030")
+               (:file "gb2312-table")
+               (:file "gbk-table")
+               (:file "chinese")))
 
 (defsystem "encoding-protocol/cjk"
-  :description "ISO-2022-JP, Big5, EUC-KR, CP949 and GB18030 for encoding-protocol: every
-   on-demand charset system at once"
+  :description "ISO-2022-JP, Shift_JIS, CP932, EUC-JP, Big5, EUC-KR, CP949, GB18030, GB2312
+   and GBK for encoding-protocol: every on-demand charset system at once"
   :depends-on ("encoding-protocol/iso-2022-jp" "encoding-protocol/big5"
                "encoding-protocol/euc-kr" "encoding-protocol/gb18030"))
 
