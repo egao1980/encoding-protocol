@@ -88,9 +88,7 @@
           (multiple-value-bind (code stdout stderr)
               (process-protocol:run
                (list (uiop:native-namestring sb-ext:*runtime-pathname*)
-                     ;; TRUENAME: on Windows CI *CORE-PATHNAME* holds doubled
-                     ;; backslashes.
-                     "--core" (uiop:native-namestring (truename sb-ext:*core-pathname*))
+                     "--core" (uiop:native-namestring sb-ext:*core-pathname*)
                      "--noinform" "--non-interactive" "--no-sysinit" "--no-userinit"
                      "--load" (uiop:native-namestring file))
                :backend (process-backend-uiop:make-uiop-process-backend)
