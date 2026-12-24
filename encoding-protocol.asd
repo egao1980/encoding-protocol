@@ -100,9 +100,16 @@
   :pathname "src"
   :components ((:file "serdes")))
 
+(defsystem "encoding-protocol/text-stream"
+  :description "A character stream over a binary stream in a text encoding (Gray streams)"
+  :depends-on ("encoding-protocol" "trivial-gray-streams")
+  :pathname "src"
+  :components ((:file "text-stream")))
+
 (defsystem "encoding-protocol/tests"
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
-               "encoding-protocol/hpack" "encoding-protocol/qpack"
+               "encoding-protocol/hpack" "encoding-protocol/qpack" "encoding-protocol/text-stream"
+               "trivial-gray-streams"
                "serdes-protocol" "sexp-protocol" "process-protocol" "process-backend-uiop" "rove"
                ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
                ;; 0.3.4 decodes surrogate pairs past plane 1 right (json-protocol#37),
@@ -128,6 +135,7 @@
                (:file "quoted-printable-test")
                (:file "babel-adapter-test")
                (:file "strict-cjk-test")
+               (:file "text-stream-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")
