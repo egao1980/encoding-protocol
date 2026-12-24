@@ -344,6 +344,47 @@ from python-hyper `hpack` 4.2.0 and `pylsqpack` 1.1.3 (ls-qpack), frozen by
 `tools/gen-header-fixtures.py`. The static and Huffman tables are generated from
 the RFC texts by `tools/gen-hpack-tables.py`.
 
+## Text streams over binary streams (0.18.0)
+
+`encoding-protocol/text-stream` (Gray streams, via `trivial-gray-streams`)
+reads and writes characters over any stream of `(unsigned-byte 8)`, such as a
+socket. The core system does not need it.
+
+```lisp
+(asdf:load-system "encoding-protocol/text-stream")
+(let ((s (make-text-stream socket :encoding :iso-8859-1 :line-end :crlf)))
+  (write-line "EHLO example.org" s)   ; sends EHLO example.org CR LF
+  (finish-output s)
+  (read-line s))                      ; CR LF ends the line
+```
+
+- `(make-text-stream binary &key (encoding :utf-8) (line-end :lf))`. The
+  result is an input stream, an output stream or both, as BINARY is.
+  `text-stream-underlying` is BINARY, `text-stream-encoding` the canonical
+  keyword.
+- Encodings: `:utf-8` and single-octet charsets (ASCII, ISO-8859-x, cp125x,
+  KOI8-x, cp437, cp866, mac-roman, TIS-620, EBCDIC). An unknown name signals
+  `encoding-unknown-encoding`. A transfer encoding or another multibyte
+  charset (UTF-16, Shift_JIS, Big5, …) signals `encoding-error`.
+- Line ends: `:lf` passes octets through. `:crlf` writes `#\Newline` as CR LF
+  and reads CR LF, or a lone LF, as `#\Newline`. A lone CR reads as
+  `#\Return`.
+- Bivalent: `read-byte`, `write-byte` and octet `write-sequence` work beside
+  the character operations and keep their order. `read-char` takes exactly
+  the octets of one character. After `unread-char`, `read-byte` returns the
+  first octet of that character. `read-char-no-hang` can block, because a
+  binary stream has no portable non-blocking read.
+- Errors: octets that do not decode, input ending inside a UTF-8 character,
+  and a character the encoding cannot hold signal `encoding-transcode-error`.
+  Restarts: `use-value` (a character to read, or a string to write, in its
+  place) and `continue` (skip it). A write error comes from the write call
+  itself, before any octet of that call reaches BINARY.
+- `finish-output` and `force-output` reach BINARY. `close` finishes the output
+  and closes BINARY with the same `:abort`.
+
+Single-octet charsets use tables built once per charset from Babel's own
+mapping. An octet Babel maps to U+FFFD (an undefined slot) does not decode.
+
 ## License
 
 MIT

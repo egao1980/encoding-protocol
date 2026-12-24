@@ -136,6 +136,10 @@
            #:encoding-decode-error-source
            #:encoding-decode-error-position
            #:encode-utf-8
-           #:utf-8-length))
+           #:utf-8-length
+           #:make-text-stream
+           #:text-stream
+           #:text-stream-underlying
+           #:text-stream-encoding))
 
 (in-package #:encoding-protocol)
