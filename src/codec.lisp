@@ -74,16 +74,30 @@
   (or (char= c #\Space) (char= c #\Tab)
       (char= c #\Return) (char= c #\Newline)))
 
-(defun %as-octets (value)
-  (etypecase value
-    ((vector (unsigned-byte 8)) value)
-    (string (or (%host-string-to-octets value :utf-8)
-                (babel:string-to-octets value :encoding :utf-8)))
-    (vector
-     (if (and (not (stringp value))
-              (every (lambda (b) (typep b '(unsigned-byte 8))) value))
-         (coerce value '(vector (unsigned-byte 8)))
-         (error 'encoding-encode-error :message "cannot treat value as octets")))))
+(defun %character-stream-p (stream)
+  (subtypep (stream-element-type stream) 'character))
+
+(defun %not-octets (source direction)
+  (error (if (eq direction :encode) 'encoding-encode-error 'encoding-decode-error)
+         :source source
+         :message (format nil "cannot treat ~S as octets" (type-of source))))
+
+(defun %source-octets (source direction)
+  "SOURCE as an octet vector, for every family: octets as they are, a general
+   vector of octets copied, a string as UTF-8, a stream read to its end (a
+   character stream as UTF-8). Anything else signals ENCODING-ENCODE-ERROR
+   (DIRECTION :ENCODE) or ENCODING-DECODE-ERROR (:DECODE)."
+  (typecase source
+    ((vector (unsigned-byte 8)) source)
+    (string (or (%host-string-to-octets source :utf-8)
+                (babel:string-to-octets source :encoding :utf-8)))
+    (vector (if (every (lambda (b) (typep b '(unsigned-byte 8))) source)
+                (coerce source '(simple-array (unsigned-byte 8) (*)))
+                (%not-octets source direction)))
+    (stream (if (%character-stream-p source)
+                (%source-octets (alexandria:read-stream-content-into-string source) direction)
+                (alexandria:read-stream-content-into-byte-vector source)))
+    (t (%not-octets source direction))))
 
 (defun %octets-as-string (octets)
   "OCTETS as a string of one character per octet (code = octet), no transcoding."
@@ -91,25 +105,18 @@
     (dotimes (i (length octets) string)
       (setf (schar string i) (code-char (aref octets i))))))
 
-(defun %as-ascii-string (source)
-  "SOURCE as text for the base-N and quoted-printable decoders: a string as
-   is, octets one character per octet (a byte over #x7F reaches the decoder,
-   which rejects it with ENCODING-DECODE-ERROR or, for quoted-printable, keeps
-   it), a character stream read to its end."
-  (etypecase source
-    (string source)
-    ((vector (unsigned-byte 8)) (%octets-as-string source))
-    (vector
-     (unless (every (lambda (b) (typep b '(unsigned-byte 8))) source)
-       (error 'encoding-decode-error
-              :message (format nil "~S is not a vector of octets" (type-of source))))
-     (%octets-as-string source))
-    (stream
-     (let ((out (make-string-output-stream)))
-       (loop for c = (read-char source nil nil)
-             while c
-             do (write-char c out))
-       (get-output-stream-string out)))))
+(defun %source-string (source &key (octets-as :latin-1))
+  "SOURCE as text, for every family: a string as it is, a character stream
+   read to its end, other sources through %SOURCE-OCTETS (:DECODE), read as
+   OCTETS-AS: :LATIN-1 one character per octet (base-N and quoted-printable,
+   whose decoders judge a byte over #x7F) or :UTF-8 (strict)."
+  (cond ((stringp source) source)
+        ((and (streamp source) (%character-stream-p source))
+         (alexandria:read-stream-content-into-string source))
+        (t (let ((octets (%source-octets source :decode)))
+             (ecase octets-as
+               (:latin-1 (%octets-as-string octets))
+               (:utf-8 (decode-utf-8-strict octets)))))))
 
 (defun %encode-octets (octets spec &key (pad t))
   (let* ((n (length octets))
@@ -341,7 +348,7 @@
    bytes.hex()). OCTETS may be any vector of octets, or a string (its UTF-8
    octets). → (SIMPLE-ARRAY CHARACTER (*))."
   (check-type case (member :upper :lower))
-  (%encode-base16 (if (stringp octets) (%as-octets octets) octets)
+  (%encode-base16 (if (stringp octets) (%source-octets octets :encode) octets)
                   :start start :end end :lower (eq case :lower)))
 
 (defun decode-base16 (string &key (start 0) end strict)

@@ -380,48 +380,37 @@
                 (:html
                  (encode-html (%string-input value enc) :attribute (eq enc :html-attribute)))
                 (:rfc4648
-                 (%wrap-columns (%encode-rfc4648 (%as-octets value) enc (%effective-pad pad pad-p))
+                 (%wrap-columns (%encode-rfc4648 (%source-octets value :encode) enc (%effective-pad pad pad-p))
                                 columns line-break))
                 (:quoted-printable
-                 (%encode-quoted-printable (%as-octets value) :columns (if columns-p columns 76)))
-                (:rle (%encode-rle (%as-octets value)))
+                 (%encode-quoted-printable (%source-octets value :encode) :columns (if columns-p columns 76)))
+                (:rle (%encode-rle (%source-octets value :encode)))
                 (:hpack-huffman
-                 (coerce (hpack-huffman-encode (%as-octets value))
+                 (coerce (hpack-huffman-encode (%source-octets value :encode))
                          '(simple-array (unsigned-byte 8) (*)))))))
     (%emit out stream)))
 
 (defun %decode-text (source encoding)
   (let ((encoding (%text-encoding encoding)))
-    (etypecase source
-      (string source)
-      ((vector (unsigned-byte 8))
-       (%babel-octets-to-string source encoding))
-      (vector
-       (%babel-octets-to-string (%as-octets source) encoding))
-      (stream
-       (%babel-octets-to-string
-        (let ((out (make-array 0 :element-type '(unsigned-byte 8)
-                                 :adjustable t :fill-pointer 0)))
-          (loop for b = (read-byte source nil nil)
-                while b do (vector-push-extend b out))
-          out)
-        encoding)))))
+    (if (stringp source)
+        source
+        (%babel-octets-to-string (%source-octets source :decode) encoding))))
 
 (defun %decode-transfer (source encoding pad pad-p strict strict-p)
   (ecase (%encoding-family encoding)
     (:rfc4648
      (funcall (if (eq encoding :base16) #'%decode-base16 #'%decode-string)
-              (%as-ascii-string source)
+              (%source-string source)
               (or (find-rfc4648-spec encoding)
                   (error 'encoding-unknown-encoding :encoding encoding))
               :pad (%effective-pad pad pad-p)
               :strict (%effective-strict strict strict-p)))
     (:quoted-printable
-     (%decode-quoted-printable (%as-ascii-string source)))
+     (%decode-quoted-printable (%source-string source)))
     (:rle
-     (%decode-rle (%as-octets source)))
+     (%decode-rle (%source-octets source :decode)))
     (:hpack-huffman
-     (coerce (hpack-huffman-decode (%as-octets source))
+     (coerce (hpack-huffman-decode (%source-octets source :decode))
              '(simple-array (unsigned-byte 8) (*))))))
 
 (defgeneric decode (source &key encoding pad strict)
@@ -442,7 +431,7 @@
            (decode-utf-8-strict source)
            (%decode-text source enc)))
       (:html
-       (decode-html (%as-html-string source) :attribute (eq enc :html-attribute)))
+       (decode-html (%source-string source :octets-as :utf-8) :attribute (eq enc :html-attribute)))
       (t (%decode-transfer source enc pad pad-p strict strict-p)))))
 
 (defun encode-to-octets (value &rest options &key encoding pad columns line-break)

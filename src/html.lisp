@@ -199,13 +199,3 @@ new string."
       (if stream
           (progn (emit stream) nil)
           (with-output-to-string (out) (emit out))))))
-
-(defun %as-html-string (source)
-  "SOURCE for the :HTML family as a string: a string, UTF-8 octets or a
-character stream (read to its end)."
-  (etypecase source
-    (string source)
-    ((vector (unsigned-byte 8)) (decode-utf-8-strict source))
-    (stream (with-output-to-string (out)
-              (loop for c = (read-char source nil nil)
-                    while c do (write-char c out))))))
