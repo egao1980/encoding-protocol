@@ -114,6 +114,7 @@
            "load-charset-system-restart"
            "load-failure-is-typed"
            "no-asdf-is-typed"
+           "same-restarts-from-both-entry-points"
            "concurrent-first-use-loads-once"
            "load-charsets-eager"
            "umbrella-cjk-provides-all")
@@ -165,6 +166,28 @@
              (list (encoding-unknown-encoding-system c)
                    (typep (encoding-unknown-encoding-load-error c) 'error)))))"
       (quote ("encoding-protocol/big5" t)))
+     ;; NORMALIZE-ENCODING and DECODE offer the same restarts with the same
+     ;; reports; only NORMALIZE-ENCODING adds CONTINUE.
+     ("(progn
+   (rename-package \"ASDF\" \"ASDF-HIDDEN\")
+   (flet ((restarts (thunk)
+            (block nil
+              (handler-bind ((encoding-unknown-encoding
+                               (lambda (c)
+                                 (return
+                                   (list (loop for r in (compute-restarts c)
+                                               for name = (restart-name r)
+                                               when (member name '(load-charset-system use-value))
+                                                 collect (list (symbol-name name) (princ-to-string r)))
+                                         (princ-to-string (find-restart 'continue c)))))))
+                (funcall thunk)))))
+     (list (restarts (lambda () (normalize-encoding \"big5\")))
+           (first (restarts (lambda () (decode #(164 164) :encoding \"big5\")))))))"
+      (quote (((("LOAD-CHARSET-SYSTEM" "Load encoding-protocol/big5 and retry")
+                ("USE-VALUE" "Use another encoding"))
+               "Return :BIG5 with encoding-protocol/big5 unloaded")
+              (("LOAD-CHARSET-SYSTEM" "Load encoding-protocol/big5 and retry")
+               ("USE-VALUE" "Use another encoding")))))
      ;; Four threads ask for big5 at once: one load, four results.
      ("(let* ((start nil)
               (text (map 'string #'code-char '(20013 25991)))

@@ -183,6 +183,32 @@
       (string (resolve encoding))
       (symbol (resolve (symbol-name encoding))))))
 
+(defun %call-with-charset-restarts (encoding done-p &key force continue)
+  "Load the charset system ENCODING needs (%CHARSET-LOAD-FAILURE, FORCE) until
+   (DONE-P ENCODING FAILURE) is true; → (values encoding system). Otherwise
+   signal ENCODING-UNKNOWN-ENCODING with the restarts LOAD-CHARSET-SYSTEM
+   (when a system defines ENCODING: load it and retry), USE-VALUE (another
+   name, normalized) and, when CONTINUE is true, CONTINUE (return as is)."
+  (let ((initial-force force))
+    (loop
+      (multiple-value-bind (system failure) (%charset-load-failure encoding force)
+        (when (funcall done-p encoding failure)
+          (return (values encoding system)))
+        (restart-case (error (%unknown-encoding encoding system failure))
+          (load-charset-system ()
+            :report (lambda (stream) (format stream "Load ~A and retry" system))
+            :test (lambda (condition) (declare (ignore condition)) system)
+            (setf force t))
+          (use-value (value)
+            :report "Use another encoding"
+            :interactive %read-encoding
+            (setf encoding (%normalize-name value) force initial-force))
+          (continue ()
+            :report (lambda (stream)
+                      (format stream "Return ~S with ~A unloaded" encoding system))
+            :test (lambda (condition) (declare (ignore condition)) continue)
+            (return (values encoding system))))))))
+
 (defun normalize-encoding (encoding)
   "Canonical keyword for ENCODING (string, symbol or NIL).
    Names match case-insensitively and ignore punctuation, so \"Shift_JIS\",
@@ -199,23 +225,11 @@
    A failed load signals ENCODING-UNKNOWN-ENCODING (system and load error) with
    restarts LOAD-CHARSET-SYSTEM (try again), USE-VALUE (another name) and
    CONTINUE (return the keyword and the system, unloaded)."
-  (let ((keyword (%normalize-name encoding))
-        (force nil))
-    (loop
-      (multiple-value-bind (system failure) (%charset-load-failure keyword force)
-        (unless failure
-          (return (values keyword system)))
-        (restart-case (error (%unknown-encoding keyword system failure))
-          (load-charset-system ()
-            :report (lambda (stream) (format stream "Load ~A again" system))
-            (setf force t))
-          (use-value (value)
-            :report "Use another encoding"
-            :interactive %read-encoding
-            (setf keyword (%normalize-name value) force nil))
-          (continue ()
-            :report (lambda (stream) (format stream "Return ~S with ~A unloaded" keyword system))
-            (return (values keyword system))))))))
+  (%call-with-charset-restarts (%normalize-name encoding)
+                               (lambda (encoding failure)
+                                 (declare (ignore encoding))
+                                 (null failure))
+                               :continue t))
 
 (defun find-encoding (name)
   "Canonical keyword for the encoding NAME (string or symbol) names, as
@@ -273,19 +287,11 @@
    loading failed) with restarts USE-VALUE (another encoding name, normalized
    and checked again) and, when a system defines ENCODING, LOAD-CHARSET-SYSTEM
    (load it and retry)."
-  (loop
-    (multiple-value-bind (system failure) (%charset-load-failure encoding force)
-      (when (%babel-encoding-p encoding)
-        (return encoding))
-      (restart-case (error (%unknown-encoding encoding system failure))
-        (load-charset-system ()
-          :report (lambda (stream) (format stream "Load ~A and retry" system))
-          :test (lambda (condition) (declare (ignore condition)) system)
-          (setf force t))
-        (use-value (value)
-          :report "Use another encoding"
-          :interactive %read-encoding
-          (setf encoding (%normalize-name value)))))))
+  (values (%call-with-charset-restarts encoding
+                                       (lambda (encoding failure)
+                                         (declare (ignore failure))
+                                         (%babel-encoding-p encoding))
+                                       :force force)))
 
 (defun %unencodable-index (string encoding)
   "Index of the first character of STRING that ENCODING cannot encode, or NIL."
