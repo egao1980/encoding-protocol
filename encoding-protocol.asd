@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.17.5"
+  :version "0.17.6"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -8,6 +8,7 @@
   :pathname "src"
   :components ((:file "package")
                (:file "conditions")
+               (:file "octets")
                (:file "babel-adapter")
                (:file "host-text")
                (:file "codec")

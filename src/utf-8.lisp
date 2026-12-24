@@ -13,8 +13,6 @@
   "U+FFFD REPLACEMENT CHARACTER. Built with CODE-CHAR: not every Lisp reads
    the name #\\REPLACEMENT_CHARACTER (ABCL does not, #23).")
 
-(deftype %simple-octets () '(simple-array (unsigned-byte 8) (*)))
-
 (defstruct (utf-8-decoder (:constructor %make-utf-8-decoder (replacement))
                           (:copier nil))
   "Incremental lenient UTF-8 decoder state. Make with MAKE-UTF-8-DECODER."
@@ -106,18 +104,9 @@
     (utf-8-decoder-reset decoder)
     #xFFFD))
 
-(defun %simple-octets (octets start end)
-  "→ (values simple-octet-vector start end) for any octet sequence."
-  (let ((end (or end (length octets))))
-    (if (typep octets '%simple-octets)
-        (values octets start end)
-        (let ((v (make-array (- end start) :element-type '(unsigned-byte 8))))
-          (replace v octets :start2 start :end2 end)
-          (values v 0 (- end start))))))
-
 (defun %utf-8-decode-into (decoder v start end final)
   "V [START, END) through DECODER; FINAL flushes an open sequence. → string."
-  (declare (type utf-8-decoder decoder) (type %simple-octets v)
+  (declare (type utf-8-decoder decoder) (type %octets v)
            (type fixnum start end) (optimize speed (safety 0)))
   (let ((out (make-string (+ 2 (- end start))))
         (n 0) (i start)
@@ -158,7 +147,7 @@
    this is the last chunk; an open sequence becomes one replacement.
    → string."
   (check-type decoder utf-8-decoder)
-  (multiple-value-bind (v s e) (%simple-octets octets start end)
+  (multiple-value-bind (v s e) (%simple-octet-range octets start end)
     (unless (<= 0 s e (length v))
       (error (quote type-error) :datum (list start end) :expected-type (list (quote integer) 0 (length octets))))
     (%utf-8-decode-into decoder v s e final)))
@@ -225,8 +214,8 @@
    (a string or character for it). ASCII input is copied without decoding."
   (let* ((source (%source-octets octets :decode))
          (end (or end (length source))))
-    (multiple-value-bind (v vstart vend) (%simple-octets source start end)
-      (declare (type %simple-octets v) (type fixnum vstart vend))
+    (multiple-value-bind (v vstart vend) (%simple-octet-range source start end)
+      (declare (type %octets v) (type fixnum vstart vend))
       (let ((offset (- start vstart))
             (high (loop for k of-type fixnum from vstart below vend
                         when (>= (aref v k) #x80) return k)))
@@ -270,7 +259,7 @@
   "BODY with (REF I) reading OCTETS, specialized for simple octet vectors."
   `(flet ((body (,octets) (macrolet ((,ref (i) `(aref ,',octets ,i))) ,@body)))
      (declare (inline body))
-     (if (typep ,octets '%simple-octets)
+     (if (typep ,octets '%octets)
          (body ,octets)
          (body ,octets))))
 

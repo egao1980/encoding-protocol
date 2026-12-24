@@ -30,8 +30,8 @@
                       (write-char #\+ out))
                      (t
                       (write-char #\% out)
-                      (write-char (char "0123456789ABCDEF" (ash octet -4)) out)
-                      (write-char (char "0123456789ABCDEF" (logand octet #xF)) out)))))))
+                      (write-char (schar (%hex-digits nil) (ash octet -4)) out)
+                      (write-char (schar (%hex-digits nil) (logand octet #xF)) out)))))))
 
 (defun percent-decode-octets (string &key (plus-as-space nil) (lenient nil))
   "RFC 3986 percent-decode STRING to octets. PLUS-AS-SPACE decodes + as a
@@ -41,7 +41,7 @@
    character's UTF-8 octets) and USE-VALUE (an octet or octet sequence in
    its place). LENIENT takes the CONTINUE path without signalling."
   (let* ((n (length string))
-         (out (make-array n :element-type '(unsigned-byte 8) :fill-pointer 0 :adjustable t))
+         (out (%octet-buffer n))
          (i 0))
     (flet ((put-all (octets)
              (if (integerp octets)
@@ -78,7 +78,7 @@
                      ((and plus-as-space (char= c #\+))
                       (vector-push-extend #x20 out) (incf i))
                      (t (vector-push-extend (char-code c) out) (incf i)))))))
-    (coerce out '(simple-array (unsigned-byte 8) (*)))))
+    (%take-octets out)))
 
 (defun percent-decode (string &key (plus-as-space nil) (lenient nil))
   "Percent-decode STRING and decode the octets as UTF-8. Strict by default:

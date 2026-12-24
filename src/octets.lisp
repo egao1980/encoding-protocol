@@ -1,0 +1,56 @@
+(in-package #:encoding-protocol)
+
+;;; Shared octet primitives (#63): the one octet-vector type, range function,
+;;; growable buffer, byte string view and hex table every codec uses.
+;;; buffer-protocol has an octet builder, but it needs CFFI and static-vectors,
+;;; too much for this base protocol.
+
+(deftype %octets ()
+  "A simple octet vector: what every codec returns."
+  '(simple-array (unsigned-byte 8) (*)))
+
+(defmacro %hex-digits (lower)
+  "The 16 hex digits as a simple-base-string, lower or upper case."
+  `(if ,lower
+       (load-time-value (coerce "0123456789abcdef" 'simple-base-string) t)
+       (load-time-value (coerce "0123456789ABCDEF" 'simple-base-string) t)))
+
+(defun %octet-buffer (&optional (size 64))
+  "Empty adjustable octet vector with a fill pointer, SIZE octets reserved."
+  (make-array size :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+
+(defun %take-octets (buffer)
+  "Contents of BUFFER as a simple octet vector; BUFFER becomes empty."
+  (prog1 (coerce buffer '%octets)
+    (setf (fill-pointer buffer) 0)))
+
+(defun %simple-octet-range (value start end)
+  "VALUE [START, END) as (values simple-octet-vector start end); END NIL is
+   the length. VALUE may be any sequence of octets; it is copied only when it
+   is not a simple octet vector. An element that is not an octet signals
+   ENCODING-ENCODE-ERROR."
+  (let ((end (or end (length value))))
+    (if (typep value '%octets)
+        (values value start end)
+        (let ((v (make-array (- end start) :element-type '(unsigned-byte 8)))
+              (value (if (listp value) (coerce value 'vector) value)))
+          (if (typep value '(vector (unsigned-byte 8)))
+              (replace v value :start2 start :end2 end)
+              (loop for i from start below end
+                    for j from 0
+                    for b = (aref value i)
+                    do (if (typep b '(unsigned-byte 8))
+                           (setf (aref v j) b)
+                           (error 'encoding-encode-error
+                                  :message "cannot treat value as octets"))))
+          (values v 0 (- end start))))))
+
+(defun %octets-as-string (octets &key (start 0) end)
+  "OCTETS [START, END) as a string of one character per octet (code = octet),
+   no transcoding."
+  (let* ((end (or end (length octets)))
+         (string (make-string (- end start))))
+    (loop for i from start below end
+          for j from 0
+          do (setf (schar string j) (code-char (aref octets i))))
+    string))

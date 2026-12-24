@@ -8,11 +8,6 @@
   "Largest value DECODE-PREFIX-INTEGER accepts by default: QPACK decoders must
    handle 62 bits (RFC 9204 §4.1.1).")
 
-(defun %octet-buffer (&optional (size 64))
-  "Empty adjustable octet vector with a fill pointer, as ENCODE-PREFIX-INTEGER
-   and the HPACK / QPACK encoders fill it."
-  (make-array size :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
-
 (defun encode-prefix-integer (value prefix-bits &key (flags 0) into)
   "Append VALUE as an RFC 7541 §5.1 integer with a PREFIX-BITS prefix (1-8).
    FLAGS fills the octet's high bits. INTO is an octet vector with a fill

@@ -19,11 +19,6 @@
     (error error-type :message (format nil "static table index ~D" index)))
   (aref +qpack-static-table+ index))
 
-(defun %take-octets (buffer)
-  "Contents of BUFFER as a simple octet vector; BUFFER becomes empty."
-  (prog1 (coerce buffer '(simple-array (unsigned-byte 8) (*)))
-    (setf (fill-pointer buffer) 0)))
-
 (defun %append-octets (buffer octets start end)
   (loop for i from start below (or end (length octets))
         do (vector-push-extend (aref octets i) buffer))
