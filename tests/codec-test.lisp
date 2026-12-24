@@ -240,6 +240,35 @@
                (decode "Zg?=" :encoding :base64))))
     (ok (equalp (utf8 "f") out))))
 
+(deftest decode-error-data
+  (let ((e (handler-case (decode "Zg?=" :encoding :base64)
+             (encoding-decode-error (e) e))))
+    (ok (eql 2 (encoding-decode-error-position e)))
+    (ok (equal "Zg?=" (encoding-decode-error-source e))))
+  (let* ((wire (coerce #(2 7 9) '(vector (unsigned-byte 8))))
+         (e (handler-case (decode wire :encoding :rle) (encoding-decode-error (e) e))))
+    (ok (eql 2 (encoding-decode-error-position e)))
+    (ok (equalp #(7 7) (handler-bind ((encoding-decode-error #'continue))
+                         (decode wire :encoding :rle)))
+        "CONTINUE drops the unpaired octet"))
+  (let ((e (handler-case (decode "a=zz" :encoding :quoted-printable)
+             (encoding-decode-error (e) e))))
+    (ok (eql 1 (encoding-decode-error-position e))))
+  (ok (equalp (utf8 "a?zz")
+              (handler-bind ((encoding-decode-error
+                               (lambda (e) (declare (ignore e)) (use-value 63))))
+                (decode "a=zz" :encoding :quoted-printable))))
+  (let ((e (handler-case (decode-prefix-integer
+                          (coerce #(0 31 255) '(vector (unsigned-byte 8))) 1 5)
+             (encoding-truncated-input (e) e))))
+    (ok (eql 1 (encoding-decode-error-position e)))
+    (ok (eql 1 (encoding-truncated-input-position e))))
+  (let ((e (handler-case (decode-octets (coerce #(#x82) '(vector (unsigned-byte 8)))
+                                        :encoding :shift_jis)
+             (encoding-transcode-error (e) e))))
+    (ok (typep (encoding-error-cause e) 'condition)
+        "a transcode error keeps the backend condition")))
+
 (deftest normalize
   (ok (eq :utf-8 (normalize-encoding nil)))
   (ok (eq :utf-8 (normalize-encoding :utf8)))

@@ -39,29 +39,28 @@
   "Read an RFC 7541 §5.1 integer with a PREFIX-BITS prefix from OCTETS at START.
    Returns the value and the index after it. Input ending inside the integer
    signals ENCODING-TRUNCATED-INPUT. A value above LIMIT, or more continuation
-   octets than LIMIT needs, signals ENCODING-DECODE-ERROR."
+   octets than LIMIT needs, signals ENCODING-DECODE-ERROR. Either way
+   POSITION is START."
   (declare (type (integer 1 8) prefix-bits)
            (type fixnum start end))
-  (when (>= start end)
-    (error 'encoding-truncated-input :position start
-                                     :message "prefixed integer: no octets"))
-  (let* ((max-prefix (1- (ash 1 prefix-bits)))
-         (value (logand (aref octets start) max-prefix))
-         (max-shift (* 7 (ceiling (integer-length limit) 7))))
-    (when (< value max-prefix)
-      (return-from decode-prefix-integer (values value (1+ start))))
-    (loop for i from (1+ start)
-          for shift from 0 by 7
-          do (when (>= i end)
-               (error 'encoding-truncated-input :position start
-                                                :message "prefixed integer: truncated"))
-             (when (> shift max-shift)
-               (error 'encoding-decode-error
-                      :message "prefixed integer: too many continuation octets"))
-             (let ((octet (aref octets i)))
-               (incf value (ash (logand octet 127) shift))
-               (when (> value limit)
-                 (error 'encoding-decode-error
-                        :message (format nil "prefixed integer above ~D" limit)))
-               (unless (logbitp 7 octet)
-                 (return (values value (1+ i))))))))
+  (flet ((fail (message &optional (type 'encoding-decode-error))
+           (%decode-error message :type type :source octets :position start)))
+    (when (>= start end)
+      (fail "prefixed integer: no octets" 'encoding-truncated-input))
+    (let* ((max-prefix (1- (ash 1 prefix-bits)))
+           (value (logand (aref octets start) max-prefix))
+           (max-shift (* 7 (ceiling (integer-length limit) 7))))
+      (when (< value max-prefix)
+        (return-from decode-prefix-integer (values value (1+ start))))
+      (loop for i from (1+ start)
+            for shift from 0 by 7
+            do (when (>= i end)
+                 (fail "prefixed integer: truncated" 'encoding-truncated-input))
+               (when (> shift max-shift)
+                 (fail "prefixed integer: too many continuation octets"))
+               (let ((octet (aref octets i)))
+                 (incf value (ash (logand octet 127) shift))
+                 (when (> value limit)
+                   (fail (format nil "prefixed integer above ~D" limit)))
+                 (unless (logbitp 7 octet)
+                   (return (values value (1+ i)))))))))

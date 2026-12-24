@@ -1,14 +1,32 @@
 (in-package #:encoding-protocol)
 
 (define-condition encoding-error (error)
-  ((message :initarg :message :reader encoding-error-message :initform nil))
+  ((message :initarg :message :reader encoding-error-message :initform nil)
+   (cause :initarg :cause :reader encoding-error-cause :initform nil
+          :documentation "The condition this error translates (a backend's own error), or NIL."))
   (:report (lambda (c s)
              (format s "Encoding error~@[: ~A~]" (encoding-error-message c)))))
 
 (define-condition encoding-encode-error (encoding-error) ())
 
 (define-condition encoding-decode-error (encoding-error)
-  ((character :initarg :character :reader encoding-decode-error-character :initform nil)))
+  ((character :initarg :character :reader encoding-decode-error-character :initform nil)
+   (source :initarg :source :reader encoding-decode-error-source :initform nil
+           :documentation "The octets or text being decoded, when known.")
+   (position :initarg :position :reader encoding-decode-error-position :initform nil
+             :documentation "Index in SOURCE where the bad item starts, when known."))
+  (:report (lambda (c s)
+             (let ((source (encoding-decode-error-source c))
+                   (position (encoding-decode-error-position c)))
+               (format s "Encoding error~@[ at ~D~]~@[: ~A~]~@[ (~{~2,'0X~^ ~})~]"
+                       position (encoding-error-message c)
+                       (and (typep source '(vector (unsigned-byte 8)))
+                            position (< -1 position (length source))
+                            (coerce (subseq source position
+                                            (min (length source) (+ position 4)))
+                                    'list))))))
+  (:documentation "Input cannot be decoded. SOURCE and POSITION locate the bad
+   item when the decoder knows them; the message does not repeat them."))
 
 (define-condition encoding-unknown-encoding (encoding-error)
   ((encoding :initarg :encoding :reader encoding-unknown-encoding-encoding)
@@ -105,3 +123,24 @@ input where the reference starts."))
   (:default-initargs :code #x202)
   (:documentation "RFC 9204 §6: a bad decoder stream instruction
    (QPACK_DECODER_STREAM_ERROR, 0x202)."))
+
+(defun %decode-error (message &key (type 'encoding-decode-error) source position character
+                                cause continue-report use-value-report)
+  "Signal TYPE (an ENCODING-DECODE-ERROR) with MESSAGE and the given data.
+   CONTINUE-REPORT and USE-VALUE-REPORT, when given, offer the CONTINUE and
+   USE-VALUE restarts with those reports. → (values :continue nil) or
+   (values :use-value VALUE) when a handler invokes one; the caller acts on it."
+  (restart-case (error type :message message :source source :position position
+                            :character character :cause cause)
+    (continue ()
+      :test (lambda (c) (declare (ignore c)) continue-report)
+      :report (lambda (s) (write-string continue-report s))
+      (values :continue nil))
+    (use-value (value)
+      :test (lambda (c) (declare (ignore c)) use-value-report)
+      :report (lambda (s) (write-string use-value-report s))
+      :interactive (lambda ()
+                     (format *query-io* "Value (evaluated): ")
+                     (force-output *query-io*)
+                     (list (eval (read *query-io*))))
+      (values :use-value value))))

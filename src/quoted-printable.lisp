@@ -62,11 +62,13 @@
    Space and tab at the end of a line are deleted (rule 3); \"=\" followed by
    blanks and a line break, or by blanks and the end of TEXT, is a soft line
    break (rules 3, 5); other characters up to #xFF are their own octet, so
-   8-bit bytes pass through. \"=\" not followed by two hex digits signals
-   ENCODING-DECODE-ERROR with a CONTINUE restart that keeps the \"=\"; a
-   character over #xFF signals ENCODING-DECODE-ERROR."
+   8-bit bytes pass through. \"=\" not followed by two hex digits, or a
+   character over #xFF, signals ENCODING-DECODE-ERROR (SOURCE TEXT, POSITION
+   its index) with the restarts CONTINUE (keep the \"=\"; the character's
+   UTF-8 octets) and USE-VALUE (an octet or octet sequence in its place)."
   (let* ((n (length text))
-         (octets (make-array n :element-type '(unsigned-byte 8) :fill-pointer 0))
+         (octets (make-array n :element-type '(unsigned-byte 8) :fill-pointer 0
+                               :adjustable t))
          (i 0))
     (labels ((blank-p (c) (or (char= c #\Space) (char= c #\Tab)))
              (blanks-end (from)
@@ -78,13 +80,24 @@
                         (char= (char text (1+ j)) #\Newline))
                    (+ j 2)
                    (1+ j)))
+             (put (value)
+               (if (integerp value)
+                   (vector-push-extend value octets)
+                   (map nil (lambda (b) (vector-push-extend b octets)) value)))
+             (bad (c message default)
+               (multiple-value-bind (action value)
+                   (%decode-error message :source text :position i :character c
+                                          :continue-report (if (char= c #\=)
+                                                               "Keep the = as an octet."
+                                                               "Use the character's UTF-8 octets.")
+                                          :use-value-report "Use a supplied octet or octet sequence.")
+                 (put (if (eq action :use-value) value default))))
              (octet (c)
                (let ((code (char-code c)))
                  (if (< code 256)
-                     code
-                     (error 'encoding-decode-error
-                            :character c
-                            :message "quoted-printable text holds a character over #xFF")))))
+                     (put code)
+                     (bad c "quoted-printable text holds a character over #xFF"
+                          (encode-utf-8 (string c)))))))
       (loop while (< i n)
             do (let ((c (char text i)))
                  (cond
@@ -96,26 +109,19 @@
                         ((and (< (+ i 2) n)
                               (%hex-digit-p (char text (1+ i)))
                               (%hex-digit-p (char text (+ i 2))))
-                         (vector-push (%hex-byte (char text (1+ i)) (char text (+ i 2)))
-                                      octets)
+                         (put (%hex-byte (char text (1+ i)) (char text (+ i 2))))
                          (incf i 3))
                         (t
-                         (restart-case
-                             (error 'encoding-decode-error
-                                    :character c
-                                    :message "invalid quoted-printable escape")
-                           (continue ()
-                             :report "Keep the = as an octet"
-                             (vector-push 61 octets)
-                             (incf i)))))))
+                         (bad c "invalid quoted-printable escape" 61)
+                         (incf i)))))
                    ((blank-p c)
                     (let ((j (blanks-end i)))
                       (if (line-break-p j)
                           (setf i j)
                           (loop while (< i j)
-                                do (vector-push (char-code (char text i)) octets)
+                                do (put (char-code (char text i)))
                                    (incf i)))))
                    (t
-                    (vector-push (octet c) octets)
+                    (octet c)
                     (incf i))))))
     (coerce octets '(simple-array (unsigned-byte 8) (*)))))

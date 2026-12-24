@@ -33,79 +33,60 @@
                       (write-char (char "0123456789ABCDEF" (ash octet -4)) out)
                       (write-char (char "0123456789ABCDEF" (logand octet #xF)) out)))))))
 
-(defun percent-decode-octets (string &key (plus-as-space nil))
-  "RFC 3986 percent-decode STRING to octets. A % not followed by two hex
-   digits, or a non-ASCII character, signals ENCODING-DECODE-ERROR.
-   PLUS-AS-SPACE decodes + as a space (form style)."
-  (let ((out (make-array (length string) :element-type '(unsigned-byte 8)
-                                         :fill-pointer 0))
-        (n (length string))
-        (i 0))
-    (loop while (< i n)
-          do (let ((c (char string i)))
-               (cond
-                 ((char= c #\%)
-                  (unless (and (<= (+ i 3) n)
+(defun percent-decode-octets (string &key (plus-as-space nil) (lenient nil))
+  "RFC 3986 percent-decode STRING to octets. PLUS-AS-SPACE decodes + as a
+   space (form style). A % not followed by two hex digits, or a non-ASCII
+   character, signals ENCODING-DECODE-ERROR (SOURCE STRING, POSITION its
+   index) with the restarts CONTINUE (keep the % as an octet; the
+   character's UTF-8 octets) and USE-VALUE (an octet or octet sequence in
+   its place). LENIENT takes the CONTINUE path without signalling."
+  (let* ((n (length string))
+         (out (make-array n :element-type '(unsigned-byte 8) :fill-pointer 0 :adjustable t))
+         (i 0))
+    (flet ((put-all (octets)
+             (if (integerp octets)
+                 (vector-push-extend octets out)
+                 (map nil (lambda (b) (vector-push-extend b out)) octets)))
+           (as-is (c)
+             (if (char= c #\%) 37 (encode-utf-8 (string c)))))
+      (flet ((bad (c message)
+               (if lenient
+                   (put-all (as-is c))
+                   (multiple-value-bind (action value)
+                       (%decode-error message :source string :position i :character c
+                                              :continue-report (if (char= c #\%)
+                                                                   "Keep the % as an octet."
+                                                                   "Use the character's UTF-8 octets.")
+                                              :use-value-report "Use a supplied octet or octet sequence.")
+                     (put-all (if (eq action :use-value) value (as-is c)))))
+               (incf i)))
+        (loop while (< i n)
+              do (let ((c (char string i)))
+                   (cond
+                     ((char= c #\%)
+                      (if (and (<= (+ i 3) n)
                                (%hex-digit-p (char string (+ i 1)))
                                (%hex-digit-p (char string (+ i 2))))
-                    (error 'encoding-decode-error
-                           :character c
-                           :message (format nil "malformed percent-escape at ~D in ~S" i string)))
-                  (vector-push (%hex-byte (char string (+ i 1)) (char string (+ i 2))) out)
-                  (incf i 3))
-                 ((>= (char-code c) #x80)
-                  (error 'encoding-decode-error
-                         :character c
-                         :message (format nil "non-ASCII ~S at ~D in percent-encoded text" c i)))
-                 ((and plus-as-space (char= c #\+))
-                  (vector-push #x20 out) (incf i))
-                 (t (vector-push (char-code c) out) (incf i)))))
+                          (progn
+                            (vector-push-extend (%hex-byte (char string (+ i 1))
+                                                           (char string (+ i 2)))
+                                                out)
+                            (incf i 3))
+                          (bad c "malformed percent-escape")))
+                     ((>= (char-code c) #x80)
+                      (bad c "non-ASCII character in percent-encoded text"))
+                     ((and plus-as-space (char= c #\+))
+                      (vector-push-extend #x20 out) (incf i))
+                     (t (vector-push-extend (char-code c) out) (incf i)))))))
     (coerce out '(simple-array (unsigned-byte 8) (*)))))
 
-(defun %utf-8-error (octets i what)
-  (error 'encoding-decode-error
-         :message (format nil "invalid UTF-8 at octet ~D: ~A (~{~2,'0X~^ ~})"
-                          i what
-                          (coerce (subseq octets i (min (length octets) (+ i 4))) 'list))))
-
-(defun decode-utf-8-strict (octets &key (start 0) (end (length octets)))
-  "Decode OCTETS as UTF-8 per RFC 3629 §3 / Unicode Table 3-7. Overlong forms
-   (C0 AF, E0 80 AF, …), surrogates (ED A0 80), code points above U+10FFFF,
-   stray continuation bytes and truncated sequences signal ENCODING-DECODE-ERROR."
-  (let ((octets (%as-octets octets)))
-    (with-output-to-string (out)
-      (let ((i start))
-        (loop while (< i end)
-              do (let ((b0 (aref octets i)))
-                   (multiple-value-bind (len lo hi init)
-                       (cond ((< b0 #x80) (values 1 0 0 b0))
-                             ((<= #xC2 b0 #xDF) (values 2 #x80 #xBF (logand b0 #x1F)))
-                             ((= b0 #xE0) (values 3 #xA0 #xBF (logand b0 #x0F)))
-                             ((= b0 #xED) (values 3 #x80 #x9F (logand b0 #x0F)))
-                             ((<= #xE1 b0 #xEF) (values 3 #x80 #xBF (logand b0 #x0F)))
-                             ((= b0 #xF0) (values 4 #x90 #xBF (logand b0 #x07)))
-                             ((<= #xF1 b0 #xF3) (values 4 #x80 #xBF (logand b0 #x07)))
-                             ((= b0 #xF4) (values 4 #x80 #x8F (logand b0 #x07)))
-                             (t (%utf-8-error octets i
-                                              (if (<= #x80 b0 #xBF)
-                                                  "unexpected continuation byte"
-                                                  "invalid lead byte (overlong or out of range)"))))
-                     (when (> (+ i len) end)
-                       (%utf-8-error octets i "truncated sequence"))
-                     (let ((code init))
-                       (loop for k from 1 below len
-                             for b = (aref octets (+ i k))
-                             do (unless (if (= k 1) (<= lo b hi) (<= #x80 b #xBF))
-                                  (%utf-8-error octets i
-                                                (if (= k 1)
-                                                    "overlong, surrogate or out-of-range sequence"
-                                                    "bad continuation byte")))
-                                (setf code (logior (ash code 6) (logand b #x3F))))
-                       (%with-code-point-units (unit code) (write-char (code-char unit) out)))
-                     (incf i len))))))))
-
-(defun percent-decode (string &key (plus-as-space nil))
-  "Percent-decode STRING and decode the octets as strict UTF-8.
-   Malformed escapes or invalid UTF-8 (overlong, surrogates, …) signal
-   ENCODING-DECODE-ERROR."
-  (decode-utf-8-strict (percent-decode-octets string :plus-as-space plus-as-space)))
+(defun percent-decode (string &key (plus-as-space nil) (lenient nil))
+  "Percent-decode STRING and decode the octets as UTF-8. Strict by default:
+   malformed escapes and invalid UTF-8 (overlong, surrogates, …) signal
+   ENCODING-DECODE-ERROR (see PERCENT-DECODE-OCTETS, DECODE-UTF-8-STRICT).
+   LENIENT keeps malformed escapes literally and decodes with U+FFFD."
+  (let ((octets (percent-decode-octets string :plus-as-space plus-as-space
+                                              :lenient lenient)))
+    (if lenient
+        (decode-utf-8-lenient octets)
+        (decode-utf-8-strict octets))))

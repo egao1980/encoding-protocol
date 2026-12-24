@@ -309,6 +309,7 @@
           (let ((index (%unencodable-index string encoding)))
             (error 'encoding-transcode-error
                    :encoding encoding
+                   :cause e
                    :message (if index
                                 (let ((ch (char string index)))
                                   (format nil "cannot encode '~C' (U+~4,'0X) at index ~D"
@@ -322,12 +323,14 @@
         (babel-encodings:character-coding-error (e)
           (error 'encoding-transcode-error
                  :encoding encoding
+                 :cause e
                  :message (princ-to-string e)))
-        (error ()
+        (error (e)
           ;; Babel's multibyte decoders fail on truncated or unmapped input with
           ;; TYPE-ERROR / index errors rather than a coding error.
           (error 'encoding-transcode-error
                  :encoding encoding
+                 :cause e
                  :message (format nil "malformed ~A input (~D octets)"
                                   encoding (length octets)))))))
 

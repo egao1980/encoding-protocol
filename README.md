@@ -86,6 +86,21 @@ RFC 3986 §2.1 over UTF-8 octets. The unreserved set is ASCII `A-Z a-z 0-9 - . _
 
 A malformed escape, a non-ASCII input character or invalid UTF-8 signals `encoding-decode-error`.
 
+Since 0.17.0:
+
+- Every decode error carries `encoding-decode-error-source` (the octets or text) and `encoding-decode-error-position` (where the bad item starts). The message no longer repeats them. `encoding-error-cause` holds a backend's own condition (Babel) under `encoding-transcode-error`.
+- `decode-utf-8-strict` offers `continue` (U+FFFD for that maximal subpart, so continuing every time gives `decode-utf-8-lenient`'s answer) and `use-value` (a string or character for it). ASCII input is copied without decoding.
+- `percent-decode-octets` offers `continue` (keep the `%`; a non-ASCII character's UTF-8 octets) and `use-value` (an octet or octet sequence). `:lenient t` takes the `continue` path without signalling; `percent-decode :lenient t` also decodes with U+FFFD.
+- `encode-utf-8` always writes well-formed UTF-8 (a lone surrogate becomes U+FFFD); `utf-8-length` counts its octets.
+- Quoted-printable errors offer `use-value`, and an odd RLE payload `continue` (drop the last octet).
+
+```lisp
+(percent-decode "100%" :lenient t)                  ; "100%"
+(handler-bind ((encoding-decode-error #'continue))
+  (decode-utf-8-strict #(97 #xC0 98)))              ; "a�b"
+(encode-utf-8 "é")                                  ; #(195 169)
+```
+
 ## Lenient and incremental UTF-8 (0.8.0)
 
 For process output, terminals and other byte streams that may hold bad bytes or arrive in chunks. Each maximal subpart of an ill-formed sequence becomes one U+FFFD, as the WHATWG Encoding Standard and Python's `errors="replace"` do. Nothing signals.

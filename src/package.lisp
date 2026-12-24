@@ -131,6 +131,11 @@
            #:qpack-decoder-cancel-stream
            #:qpack-decoder-take-instructions
            #:code-point-string
-           #:string-code-points))
+           #:string-code-points
+           #:encoding-error-cause
+           #:encoding-decode-error-source
+           #:encoding-decode-error-position
+           #:encode-utf-8
+           #:utf-8-length))
 
 (in-package #:encoding-protocol)

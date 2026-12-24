@@ -51,11 +51,17 @@
       bytes)))
 
 (defun %decode-rle (octets)
+  "Octets from (count, value) pairs. An odd length signals
+   ENCODING-DECODE-ERROR (POSITION the last octet) with a CONTINUE restart
+   that drops that octet."
   (let ((n (length octets)))
-    (unless (evenp n)
-      (error 'encoding-decode-error :message "RLE payload length must be even"))
+    (when (oddp n)
+      (%decode-error "RLE payload length must be even"
+                     :source octets :position (1- n)
+                     :continue-report "Drop the unpaired last octet.")
+      (decf n))
     (let ((out (make-array 16 :element-type '(unsigned-byte 8)
-                           :adjustable t :fill-pointer 0)))
+                              :adjustable t :fill-pointer 0)))
       (loop for i from 0 below n by 2
             for count = (aref octets i)
             for value = (aref octets (1+ i))

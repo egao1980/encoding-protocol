@@ -145,22 +145,13 @@
     (when (< code 256)
       (aref table code))))
 
-(defun %invalid-char (c spec)
-  (restart-case
-      (error 'encoding-decode-error
-             :character c
-             :message (format nil "invalid ~A character ~S"
-                              (rfc4648-spec-name spec) c))
-    (continue ()
-      :report "Skip this character"
-      nil)
-    (use-value (value)
-      :report "Use a supplied alphabet index"
-      :interactive (lambda ()
-                     (format *query-io* "Alphabet index: ")
-                     (force-output *query-io*)
-                     (list (read *query-io*)))
-      value)))
+(defun %invalid-char (c spec string i)
+  (multiple-value-bind (action value)
+      (%decode-error (format nil "invalid ~A character ~S" (rfc4648-spec-name spec) c)
+                     :source string :position i :character c
+                     :continue-report "Skip this character"
+                     :use-value-report "Use a supplied alphabet index")
+    (and (eq action :use-value) value)))
 
 (defun %legal-final-digit-count-p (digits bits)
   "True when DIGITS trailing BITS-bit digits encode a whole number of octets
@@ -190,7 +181,7 @@
                ((%whitespace-p c)
                 (when strict
                   (error 'encoding-decode-error
-                         :character c
+                         :character c :source string :position i
                          :message "whitespace is forbidden in strict mode")))
                ((char= c #\=)
                 (incf pad-count)
@@ -198,9 +189,9 @@
                (t
                 (when saw-pad
                   (error 'encoding-decode-error
-                         :character c
+                         :character c :source string :position i
                          :message "data after pad character"))
-                (let ((v (or (%digit table c) (%invalid-char c spec))))
+                (let ((v (or (%digit table c) (%invalid-char c spec string i))))
                   (when v
                     (unless (and (integerp v) (<= 0 v (1- (ash 1 bits))))
                       (error 'encoding-decode-error
