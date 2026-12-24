@@ -200,6 +200,26 @@
   (ok (equal '((3 . 1) (2 . :x)) (rle-runs #(1 1 1 :x :x))))
   (ok (equalp #(1 1 1 :x :x) (expand-rle-runs '((3 . 1) (2 . :x))))))
 
+(deftest-parametrize rle-run-lengths
+    ((n wire)
+     (255 #(255 7))
+     (256 #(255 7 1 7))
+     (510 #(255 7 255 7))
+     (511 #(255 7 255 7 1 7)))
+  (let ((raw (make-array n :element-type '(unsigned-byte 8) :initial-element 7)))
+    (ok (equalp wire (encode raw :encoding :rle)))
+    (ok (equalp raw (decode (coerce wire '(vector (unsigned-byte 8))) :encoding :rle)))))
+
+(deftest rle-edges
+  (ok (equalp #() (decode (coerce #() '(vector (unsigned-byte 8))) :encoding :rle)))
+  (ok (equalp #(5) (decode (coerce #(0 9 1 5) '(vector (unsigned-byte 8))) :encoding :rle))
+      "a zero count adds nothing")
+  (ok (equal '((2 . #\a) (1 . #\b)) (rle-runs "aab")))
+  (ok (equal '((1 . 1) (2 . 2)) (rle-runs '(1 2 2))) "a list input")
+  (ok (null (rle-runs #())))
+  (ok (equalp #() (expand-rle-runs '())))
+  (ok (signals (encode #(1 300) :encoding :rle) 'encoding-encode-error)))
+
 (deftest quoted-printable
   (ok (string= "=3D" (encode #(61) :encoding :quoted-printable :columns nil)))
   (ok (equalp #(61) (decode "=3D" :encoding :quoted-printable)))

@@ -2,53 +2,45 @@
 
 ;;; Classic byte RLE. Not Parquet hybrid RLE/bit-packing (that stays in arrow-protocol).
 
+(defun %run-end (sequence start end)
+  "Index after the run of elements EQL to SEQUENCE[START] that starts there."
+  (or (position (elt sequence start) sequence :start start :end end :test-not #'eql)
+      end))
+
 (defun rle-runs (values)
   "Sequence → list of (count . value) runs, count ≥ 1."
-  (let ((vals (coerce values 'vector))
-        (runs '()))
-    (when (plusp (length vals))
-      (let ((v (aref vals 0))
-            (n 1))
-        (loop for i from 1 below (length vals)
-              do (if (eql (aref vals i) v)
-                     (incf n)
-                     (progn
-                       (push (cons n v) runs)
-                       (setf v (aref vals i) n 1))))
-        (push (cons n v) runs)))
-    (nreverse runs)))
+  (let* ((values (if (listp values) (coerce values 'vector) values))
+         (n (length values))
+         (start 0))
+    (loop while (< start n)
+          collect (let ((end (%run-end values start n)))
+                    (prog1 (cons (- end start) (aref values start))
+                      (setf start end))))))
 
 (defun expand-rle-runs (runs)
   "List of (count . value) → vector."
-  (let* ((n (loop for r in runs sum (car r)))
-         (out (make-array n))
-         (i 0))
-    (dolist (r runs)
-      (loop repeat (car r)
-            do (setf (aref out i) (cdr r))
-               (incf i)))
-    out))
+  (let ((out (make-array (loop for r in runs sum (car r))))
+        (i 0))
+    (dolist (r runs out)
+      (fill out (cdr r) :start i :end (incf i (car r))))))
 
 (defun %encode-rle (octets)
-  (let ((out (make-array (max 2 (* 2 (length octets)))
-                         :element-type '(unsigned-byte 8)
-                         :adjustable t
-                         :fill-pointer 0)))
-    (dolist (run (rle-runs octets))
-      (let ((n (car run))
-            (v (cdr run)))
-        (unless (typep v '(unsigned-byte 8))
-          (error 'encoding-encode-error
-                 :message (format nil "RLE byte value out of range: ~S" v)))
-        (loop
-          (let ((chunk (min n 255)))
-            (vector-push-extend chunk out)
-            (vector-push-extend v out)
-            (decf n chunk)
-            (when (zerop n) (return))))))
-    (let ((bytes (make-array (length out) :element-type '(unsigned-byte 8))))
-      (replace bytes out)
-      bytes)))
+  (let ((n (length octets))
+        (out (make-array (* 2 (length octets)) :element-type '(unsigned-byte 8)))
+        (k 0)
+        (start 0))
+    (loop while (< start n)
+          do (let ((end (%run-end octets start n))
+                   (v (aref octets start)))
+               (unless (typep v '(unsigned-byte 8))
+                 (error 'encoding-encode-error
+                        :message (format nil "RLE byte value out of range: ~S" v)))
+               (loop for left downfrom (- end start) by 255
+                     while (plusp left)
+                     do (setf (aref out k) (min left 255) (aref out (1+ k)) v)
+                        (incf k 2))
+               (setf start end)))
+    (if (= k (length out)) out (subseq out 0 k))))
 
 (defun %decode-rle (octets)
   "Octets from (count, value) pairs. An odd length signals
@@ -60,12 +52,9 @@
                      :source octets :position (1- n)
                      :continue-report "Drop the unpaired last octet.")
       (decf n))
-    (let ((out (make-array 16 :element-type '(unsigned-byte 8)
-                              :adjustable t :fill-pointer 0)))
+    (let ((out (make-array (loop for i from 0 below n by 2 sum (aref octets i))
+                           :element-type '(unsigned-byte 8)))
+          (k 0))
       (loop for i from 0 below n by 2
-            for count = (aref octets i)
-            for value = (aref octets (1+ i))
-            do (loop repeat count do (vector-push-extend value out)))
-      (let ((bytes (make-array (length out) :element-type '(unsigned-byte 8))))
-        (replace bytes out)
-        bytes))))
+            do (fill out (aref octets (1+ i)) :start k :end (incf k (aref octets i))))
+      out)))
