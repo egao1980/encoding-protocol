@@ -223,7 +223,7 @@
    with SOURCE and POSITION (the subpart's first octet) and the restarts
    CONTINUE (U+FFFD for that subpart, as DECODE-UTF-8-LENIENT) and USE-VALUE
    (a string or character for it). ASCII input is copied without decoding."
-  (let* ((source (%as-octets octets))
+  (let* ((source (%source-octets octets :decode))
          (end (or end (length source))))
     (multiple-value-bind (v vstart vend) (%simple-octets source start end)
       (declare (type %simple-octets v) (type fixnum vstart vend))

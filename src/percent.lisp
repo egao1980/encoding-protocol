@@ -14,7 +14,7 @@
    Unreserved ASCII octets pass through; every other octet becomes %XX with
    upper-case hex. SAFE is a string of extra ASCII characters left as is
    (e.g. \"/\" for a path). SPACE-AS-PLUS writes a space as + (form style)."
-  (let ((octets (%as-octets value))
+  (let ((octets (%source-octets value :encode))
         (safe-octets (map 'list (lambda (c)
                                   (let ((code (char-code c)))
                                     (unless (< code #x80)

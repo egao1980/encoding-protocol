@@ -289,6 +289,37 @@
     (ok (typep (encoding-error-cause e) 'condition)
         "a transcode error keeps the backend condition")))
 
+(defun decode-outcome (source encoding)
+  "DECODE's result, :ENCODING-ERROR, or the other condition's type."
+  (handler-case (decode source :encoding encoding)
+    (encoding-error () :encoding-error)
+    (error (e) (type-of e))))
+
+(deftest-parametrize every-family-takes-every-source
+    ((encoding)
+     (:utf-8) (:latin-1) (:base64) (:quoted-printable) (:rle) (:html) (:hpack-huffman))
+  ;; "Zm9v" as simple octets, a general vector, a fill-pointer vector, a
+  ;; string and a character stream: one outcome for all five.
+  (let* ((codes '(90 109 57 118))
+         (outcomes
+           (mapcar (lambda (source) (decode-outcome source encoding))
+                   (list (coerce codes '(simple-array (unsigned-byte 8) (*)))
+                         (coerce codes 'vector)
+                         (make-array 4 :element-type '(unsigned-byte 8) :fill-pointer 4
+                                       :adjustable t :initial-contents codes)
+                         "Zm9v"
+                         (make-string-input-stream "Zm9v")))))
+    (ok (every (lambda (o) (equalp o (first outcomes))) outcomes)
+        (format nil "~S: ~S" encoding outcomes))
+    (ok (or (eq encoding :hpack-huffman)   ; not a valid Huffman code: an error for all
+            (not (typep (first outcomes) 'symbol)))
+        (format nil "~S decodes" encoding)))
+  (ok (eq :encoding-error (decode-outcome (vector 1 :x) encoding))
+      "a vector of non-octets is an encoding error"))
+
+(deftest html-decode-general-vector
+  (ok (string= "&" (decode (vector 38 97 109 112 59) :encoding :html))))
+
 (deftest normalize
   (ok (eq :utf-8 (normalize-encoding nil)))
   (ok (eq :utf-8 (normalize-encoding :utf8)))
