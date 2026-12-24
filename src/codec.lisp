@@ -356,5 +356,5 @@
    :ENCODING :BASE16: whitespace is skipped and a dangling digit dropped
    unless STRICT; a bad character signals ENCODING-DECODE-ERROR (restarts
    CONTINUE and USE-VALUE). → (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (*))."
-  (%decode-base16 (%as-ascii-string string) (find-rfc4648-spec :base16)
+  (%decode-base16 (%source-string string) (find-rfc4648-spec :base16)
                   :start start :end end :strict strict))
