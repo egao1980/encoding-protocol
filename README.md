@@ -344,7 +344,7 @@ from python-hyper `hpack` 4.2.0 and `pylsqpack` 1.1.3 (ls-qpack), frozen by
 `tools/gen-header-fixtures.py`. The static and Huffman tables are generated from
 the RFC texts by `tools/gen-hpack-tables.py`.
 
-## Text streams over binary streams (0.19.0)
+## Text streams over binary streams (0.19.0; multi-octet charsets and UTF-16 / UTF-32 0.21.0)
 
 `encoding-protocol/text-stream` (Gray streams, via `trivial-gray-streams`)
 reads and writes characters over any stream of `(unsigned-byte 8)`, such as a
@@ -362,20 +362,28 @@ socket. The core system does not need it.
   result is an input stream, an output stream or both, as BINARY is.
   `text-stream-underlying` is BINARY, `text-stream-encoding` the canonical
   keyword.
-- Encodings: `:utf-8` and single-octet charsets (ASCII, ISO-8859-x, cp125x,
-  KOI8-x, cp437, cp866, mac-roman, TIS-620, EBCDIC). An unknown name signals
-  `encoding-unknown-encoding`. A transfer encoding or another multibyte
-  charset (UTF-16, Shift_JIS, Big5, …) signals `encoding-error`.
-- Line ends: `:lf` passes octets through. `:crlf` writes `#\Newline` as CR LF
-  and reads CR LF, or a lone LF, as `#\Newline`. A lone CR reads as
-  `#\Return`.
+- Encodings: `:utf-8`, `:utf-16le`, `:utf-16be`, `:utf-32le`, `:utf-32be`,
+  single-octet charsets (ASCII, ISO-8859-x, cp125x, KOI8-x, cp437, cp866,
+  mac-roman, TIS-620, EBCDIC) and the multi-octet charsets Shift_JIS, CP932,
+  EUC-JP, GBK, GB2312, GB18030, Big5, EUC-KR and CP949 (their charset systems
+  load as for `decode`). An unknown name signals `encoding-unknown-encoding`.
+  A transfer encoding, stateful ISO-2022-JP and the BOM forms `:utf-16` /
+  `:utf-32` signal `encoding-error`.
+- Line ends: `:lf` passes octets through. `:crlf` writes `#\Newline` as CR LF,
+  encoded in the charset (UTF-16LE: `0D 00 0A 00`), and reads CR LF, or a
+  lone LF, as `#\Newline`. A lone CR reads as `#\Return`.
 - Bivalent: `read-byte`, `write-byte` and octet `write-sequence` work beside
   the character operations and keep their order. `read-char` takes exactly
   the octets of one character. After `unread-char`, `read-byte` returns the
   first octet of that character. `read-char-no-hang` can block, because a
   binary stream has no portable non-blocking read.
-- Errors: octets that do not decode, input ending inside a UTF-8 character,
-  and a character the encoding cannot hold signal `encoding-transcode-error`.
+- Errors: octets that do not decode, input ending inside a character, and a
+  character the encoding cannot hold signal `encoding-transcode-error`.
+  Characters read are those `decode` gives for the same octets; ill-formed
+  input gives one error per U+FFFD of Python's `errors="replace"`, and octets
+  that end a bad unit without belonging to it (Shift_JIS `81 20`: the `20`)
+  are read again. A bad multi-octet unit may be reported only once the octet
+  after it (or end of input) has arrived.
   Restarts: `use-value` (a character to read, or a string to write, in its
   place) and `continue` (skip it). A write error comes from the write call
   itself, before any octet of that call reaches BINARY.
@@ -384,6 +392,10 @@ socket. The core system does not need it.
 
 Single-octet charsets use tables built once per charset from Babel's own
 mapping. An octet Babel maps to U+FFFD (an undefined slot) does not decode.
+Multi-octet charsets read one octet at a time through the charset's own
+decoder and write through its encoder. UTF-16 and UTF-32 use their own code
+unit readers: a lone surrogate or a value past U+10FFFF is one error, and
+lone surrogates are not written.
 
 ## Buffers cut mid-character (0.20.0)
 
