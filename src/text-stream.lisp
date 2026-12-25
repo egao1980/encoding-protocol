@@ -190,9 +190,11 @@
    the next octet. After UNREAD-CHAR, READ-BYTE returns the first octet of
    the unread character. An ill-formed multi-octet unit may be reported only
    once the octet after it (or end of input) has arrived; that octet is
-   read again. READ-CHAR-NO-HANG may block: a binary stream has no portable
-   non-blocking read. FINISH-OUTPUT and FORCE-OUTPUT reach BINARY; CLOSE
-   closes BINARY with the same :ABORT."
+   read again. LISTEN and READ-CHAR-NO-HANG ask BINARY's LISTEN: with
+   nothing there READ-CHAR-NO-HANG returns NIL without reading; a character
+   whose octets have only partly arrived may still wait for the rest.
+   FINISH-OUTPUT and FORCE-OUTPUT reach BINARY; CLOSE closes BINARY with the
+   same :ABORT."
   (check-type binary stream)
   (check-type line-end (member :lf :crlf))
   (multiple-value-bind (name family) (%text-stream-encoding encoding)
@@ -540,6 +542,12 @@
     (or (and low t)
         (plusp (fill-pointer pushback))
         (listen (text-stream-underlying s)))))
+
+(defmethod trivial-gray-streams:stream-read-char-no-hang ((s %text-input-stream))
+  ;; #96: the default method reads, and blocks on a silent pipe. LISTEN on
+  ;; BINARY decides; a character cut short may still wait for its octets.
+  (when (trivial-gray-streams:stream-listen s)
+    (trivial-gray-streams:stream-read-char s)))
 
 (defmethod trivial-gray-streams:stream-clear-input ((s %text-input-stream))
   (with-slots (low pair last pushback decoder) s

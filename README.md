@@ -380,8 +380,11 @@ socket. The core system does not need it.
 - Bivalent: `read-byte`, `write-byte` and octet `write-sequence` work beside
   the character operations and keep their order. `read-char` takes exactly
   the octets of one character. After `unread-char`, `read-byte` returns the
-  first octet of that character. `read-char-no-hang` can block, because a
-  binary stream has no portable non-blocking read.
+  first octet of that character. `listen` and `read-char-no-hang` ask the
+  binary stream's `listen` (0.22.0): with nothing there `read-char-no-hang`
+  returns NIL and reads nothing, also at end of input when that `listen`
+  cannot tell the two apart. A character whose octets have only partly
+  arrived can still wait for the rest.
 - Errors: octets that do not decode, input ending inside a character, and a
   character the encoding cannot hold signal `encoding-transcode-error`.
   Characters read are those `decode` gives for the same octets; ill-formed
