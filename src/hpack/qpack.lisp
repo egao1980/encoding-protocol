@@ -269,7 +269,7 @@
   "RFC 9204 §4.4: one decoder stream instruction at START; the next index."
   (let ((end (fill-pointer buffer))
         (sections (slot-value encoder 'sections)))
-    (%prefix-case ((aref buffer start) :width bits)
+    (%prefix-case (buffer start :width bits)
       ("1xxxxxxx" ()                    ; §4.4.1 Section Acknowledgment
        (multiple-value-bind (stream-id next) (decode-prefix-integer buffer start bits :end end)
          (let ((section (pop (gethash stream-id sections))))
@@ -375,7 +375,7 @@
         (max-length (qpack-decoder-max-string-length decoder)))
     (flet ((value-at (position)
              (%read-field-string buffer position end 8 max-length)))
-      (%prefix-case ((aref buffer start) :width bits)
+      (%prefix-case (buffer start :width bits)
         ("1Txxxxxx" (static)            ; §4.3.2 Insert with Name Reference
          (multiple-value-bind (index next) (decode-prefix-integer buffer start bits :end end)
            (let ((name (car (if static
@@ -457,7 +457,7 @@
            (integer (bits) (decode-prefix-integer octets start bits :end end))
            (value-at (position)
              (%read-field-string octets position end 8 max-length)))
-      (%prefix-case ((aref octets start) :width bits)
+      (%prefix-case (octets start :width bits)
         ("1Txxxxxx" (static)            ; §4.5.2 Indexed Field Line
          (multiple-value-bind (index next) (integer bits)
            (values (field (if static

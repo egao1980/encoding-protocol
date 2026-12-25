@@ -260,6 +260,29 @@
               (handler-bind ((encoding-transcode-error (lambda (c) (use-value "?" c))))
                 (encode (format nil "a~Cb" (code-char #xE9)) :encoding :ascii)))))
 
+(deftest-parametrize decode-error-located
+    ((thunk position)
+     :ids ("leftover-bits" "trailing-digit" "length" "pad-count" "unexpected-pad"
+           "base32-trailing" "huffman-eos" "huffman-padding")
+     ;; #107: strict Base-N tail errors and Huffman locate themselves in
+     ;; their input.
+     ((lambda () (decode "QR==" :encoding :base64 :strict t)) 1)
+     ((lambda () (decode "QUJDA" :encoding :base64 :strict t :pad nil)) 4)
+     ((lambda () (decode "QQ=" :encoding :base64 :strict t)) 0)
+     ((lambda () (decode "QUJD====" :encoding :base64 :strict t)) 4)
+     ((lambda () (decode "QQ==" :encoding :base64 :strict t :pad nil)) 2)
+     ((lambda () (decode "MZXW6A" :encoding :base32 :strict t :pad nil)) 0)
+     ((lambda () (hpack-huffman-decode (octets #xff #xff #xff #xff))) 3)
+     ((lambda () (hpack-huffman-decode (octets #x1f #x00))) 1))
+  (let ((c (handler-case (progn (funcall thunk) nil)
+             (encoding-decode-error (c) c))))
+    (ok (typep c 'encoding-decode-error))
+    (when c
+      (let ((source (encoding-decode-error-source c))
+            (at (encoding-decode-error-position c)))
+        (ok source "has its source")
+        (ok (eql position at) (format nil "at ~D" position))))))
+
 (deftest quoted-printable
   (ok (string= "=3D" (encode #(61) :encoding :quoted-printable :columns nil)))
   (ok (equalp #(61) (decode "=3D" :encoding :quoted-printable)))

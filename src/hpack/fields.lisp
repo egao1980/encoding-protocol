@@ -58,6 +58,7 @@
                     (lambda (e)
                       (unless (or (typep e 'encoding-truncated-input) (typep e ',class))
                         (error ',class :message (encoding-error-message e)
+                                       :source (encoding-decode-error-source e)
                                        :position (encoding-decode-error-position e)
                                        :cause e)))))
      ,@body))
@@ -85,14 +86,14 @@
               flags
               (- 8 prefix)))))
 
-(defmacro %prefix-case ((octet &key (width (gensym "WIDTH"))) &body clauses)
-  "Dispatch on OCTET by RFC bit patterns, first match wins. A clause is
-   (PATTERN (FLAG-VAR ...) . BODY): see %PREFIX-PATTERN. Each FLAG-VAR is
-   bound to its flag bit as a boolean, in pattern order, and WIDTH to the
-   prefix width, so the pattern and the width cannot drift apart. No match
-   signals ENCODING-DECODE-ERROR."
-  (let ((o (gensym "OCTET")))
-    `(let ((,o ,octet))
+(defmacro %prefix-case ((source index &key (width (gensym "WIDTH"))) &body clauses)
+  "Dispatch on the octet of SOURCE at INDEX by RFC bit patterns, first match
+   wins. A clause is (PATTERN (FLAG-VAR ...) . BODY): see %PREFIX-PATTERN.
+   Each FLAG-VAR is bound to its flag bit as a boolean, in pattern order,
+   and WIDTH to the prefix width, so the pattern and the width cannot drift
+   apart. No match signals ENCODING-DECODE-ERROR with SOURCE and INDEX."
+  (let ((o (gensym "OCTET")) (s (gensym "SOURCE")) (i (gensym "INDEX")))
+    `(let* ((,s ,source) (,i ,index) (,o (aref ,s ,i)))
        (cond
          ,@(loop for (pattern vars . body) in clauses
                  collect (multiple-value-bind (fixed value flags bits) (%prefix-pattern pattern)
@@ -105,6 +106,7 @@
                                (declare (ignorable ,width))
                                ,@body))))
          (t (error 'encoding-decode-error
+                   :source ,s :position ,i
                    :message (format nil "octet #x~2,'0X matches no representation" ,o)))))))
 
 (defun %read-field-string (octets start end prefix-bits max-length)

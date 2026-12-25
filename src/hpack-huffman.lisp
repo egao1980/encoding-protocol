@@ -102,23 +102,26 @@
   "Decode the RFC 7541 Huffman code in OCTETS between START and END. Appends
    the octets to INTO (an octet vector with a fill pointer, fresh when NIL) and
    returns it. EOS in the data, padding longer than 7 bits or padding other
-   than the EOS prefix signal ERROR-TYPE (RFC 7541 §5.2)."
+   than the EOS prefix signal ERROR-TYPE (RFC 7541 §5.2), with SOURCE OCTETS
+   and POSITION the octet that holds EOS, or the last octet."
   (let ((end (or end (length octets)))
         (out (or into (%octet-buffer (* 2 (length octets)))))
         (node 0))
     (declare (type fixnum node))
-    (flet ((feed (nibble)
+    (flet ((feed (nibble position)
              (let* ((index (+ (* node 16) nibble))
                     (octet (aref +huffman-emit+ index)))
                (cond ((= octet -2)
-                      (error error-type :message "Huffman: EOS in a string literal"))
+                      (error error-type :source octets :position position
+                                        :message "Huffman: EOS in a string literal"))
                      ((>= octet 0)
                       (vector-push-extend octet out)))
                (setf node (aref +huffman-next+ index)))))
       (loop for i from start below end
             for octet of-type (unsigned-byte 8) = (aref octets i)
-            do (feed (ash octet -4))
-               (feed (logand octet 15))))
+            do (feed (ash octet -4) i)
+               (feed (logand octet 15) i)))
     (unless (= 1 (aref +huffman-accept+ node))
-      (error error-type :message "Huffman: padding is not the EOS prefix of 0-7 bits"))
+      (error error-type :source octets :position (max start (1- end))
+                        :message "Huffman: padding is not the EOS prefix of 0-7 bits"))
     out))

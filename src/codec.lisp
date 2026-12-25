@@ -176,57 +176,63 @@
          (have 0)
          (saw-pad nil)
          (digit-count 0)
-         (pad-count 0))
-    (loop for i from 0 below n
-          for c = (char string i)
-          do (cond
-               ((%whitespace-p c)
-                (when strict
-                  (error 'encoding-decode-error
-                         :character c :source string :position i
-                         :message "whitespace is forbidden in strict mode")))
-               ((char= c #\=)
-                (incf pad-count)
-                (setf saw-pad t))
-               (t
-                (when saw-pad
-                  (error 'encoding-decode-error
-                         :character c :source string :position i
-                         :message "data after pad character"))
-                (let ((v (or (%digit table c) (%invalid-char c spec string i))))
-                  (when v
-                    (unless (and (integerp v) (<= 0 v (1- (ash 1 bits))))
-                      (error 'encoding-decode-error
-                             :message (format nil "alphabet index ~S out of range" v)))
-                    (setf acc (logior (ash acc bits) v)
-                          have (+ have bits))
-                    (incf digit-count)
-                    (when (>= have 8)
-                      (decf have 8)
-                      (vector-push (ldb (byte 8 have) acc) out)
-                      (setf acc (logand acc (1- (ash 1 have))))))))))
-    (when strict
-      (when (and (plusp have) (plusp (logand acc (1- (ash 1 have)))))
-        (error 'encoding-decode-error :message "non-zero leftover bits"))
-      (let ((final (mod digit-count group)))
-        (unless (%legal-final-digit-count-p final bits)
-          (error 'encoding-decode-error
-                 :message (format nil "~A: ~D trailing digit~:P cannot encode whole octets"
-                                  (rfc4648-spec-name spec) final)))
-        (cond
-          (pad
-           (let ((total (+ digit-count pad-count))
-                 (want (mod (- group final) group)))
-             (unless (zerop (mod total group))
-               (error 'encoding-decode-error
-                      :message (format nil "length ~D is not a multiple of ~D"
-                                       total group)))
-             (unless (= pad-count want)
-               (error 'encoding-decode-error
-                      :message (format nil "~D pad character~:P after ~D final digit~:P, expected ~D"
-                                       pad-count final want)))))
-          ((plusp pad-count)
-           (error 'encoding-decode-error :message "unexpected pad character")))))
+         (pad-count 0)
+         (last-digit nil)   ; index of the last digit
+         (group-start nil)  ; index of the first digit of the last group
+         (first-pad nil))   ; index of the first pad character
+    (flet ((fail (position control &rest args)
+             ;; #107: every error locates itself in STRING.
+             (error 'encoding-decode-error
+                    :source string :position position
+                    :character (and position (< position n) (char string position))
+                    :message (apply #'format nil control args))))
+      (loop for i from 0 below n
+            for c = (char string i)
+            do (cond
+                 ((%whitespace-p c)
+                  (when strict
+                    (fail i "whitespace is forbidden in strict mode")))
+                 ((char= c #\=)
+                  (incf pad-count)
+                  (unless saw-pad (setf first-pad i))
+                  (setf saw-pad t))
+                 (t
+                  (when saw-pad
+                    (fail i "data after pad character"))
+                  (let ((v (or (%digit table c) (%invalid-char c spec string i))))
+                    (when v
+                      (unless (and (integerp v) (<= 0 v (1- (ash 1 bits))))
+                        (fail i "alphabet index ~S out of range" v))
+                      (setf acc (logior (ash acc bits) v)
+                            have (+ have bits))
+                      (when (zerop (mod digit-count group))
+                        (setf group-start i))
+                      (incf digit-count)
+                      (setf last-digit i)
+                      (when (>= have 8)
+                        (decf have 8)
+                        (vector-push (ldb (byte 8 have) acc) out)
+                        (setf acc (logand acc (1- (ash 1 have))))))))))
+      (when strict
+        (when (and (plusp have) (plusp (logand acc (1- (ash 1 have)))))
+          (fail last-digit "non-zero leftover bits"))
+        (let* ((final (mod digit-count group))
+               (tail (if (plusp final) group-start first-pad)))
+          (unless (%legal-final-digit-count-p final bits)
+            (fail group-start "~A: ~D trailing digit~:P cannot encode whole octets"
+                  (rfc4648-spec-name spec) final))
+          (cond
+            (pad
+             (let ((total (+ digit-count pad-count))
+                   (want (mod (- group final) group)))
+               (unless (zerop (mod total group))
+                 (fail tail "length ~D is not a multiple of ~D" total group))
+               (unless (= pad-count want)
+                 (fail (or first-pad tail)
+                       "~D pad character~:P after ~D final digit~:P, expected ~D"
+                       pad-count final want))))
+            ((plusp pad-count)
+             (fail first-pad "unexpected pad character"))))))
     (%take-octets out)))
 
 ;;; Base16 fast path (#25): typed loops over simple vectors with lookup

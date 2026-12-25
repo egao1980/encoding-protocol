@@ -153,7 +153,7 @@
    for a size update. The table changes only once the representation is
    complete."
   (let ((table (%hpack-table backend)))
-    (%prefix-case ((aref octets start) :width bits)
+    (%prefix-case (octets start :width bits)
       ("1xxxxxxx" ()                    ; §6.1 Indexed Header Field
        (multiple-value-bind (index next) (decode-prefix-integer octets start bits :end end)
          (values (%hpack-entry table index) next)))
