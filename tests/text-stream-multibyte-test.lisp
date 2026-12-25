@@ -94,9 +94,11 @@
                  (written binary))
           (format nil "~S: BOM once, after the octet written first" encoding))))
   ;; A write call that fails writes no BOM; the next one does.
+  ;; A low surrogate is invalid here even on ABCL, which buffers a high
+  ;; surrogate until it sees the next character.
   (let* ((binary (octet-stream))
          (s (make-text-stream binary :encoding :utf-16 :line-end :lf)))
-    (ok (signals (write-char (code-char #xD800) s) 'encoding-transcode-error))
+    (ok (signals (write-char (code-char #xDC00) s) 'encoding-transcode-error))
     (ok (null (written binary)))
     (write-char #\a s)
     (ok (equal '(#xff #xfe #x61 0) (written binary))))
