@@ -111,6 +111,29 @@
             (format nil "~S ~S reads ~S" encoding bytes expected))
         (ok (eql 1 errors) (format nil "~S ~S: one error" encoding bytes))))))
 
+(deftest-parametrize text-stream-multibyte-replace-split
+    ((codec)
+     ("shift_jis") ("cp932") ("euc_jp") ("gbk") ("gb2312") ("gb18030")
+     ("big5") ("euc_kr") ("cp949"))
+  ;; #93: errors split as Python's errors="replace" splits them: a bad unit
+  ;; owns its lead octet; input ending inside a sequence Python waits for is
+  ;; one error. Expected values: fixtures/cjk-replace.sexp.
+  (let ((rows (fixture-entry "cjk-replace" codec))
+        (encoding (normalize-encoding codec))
+        (wrong '()))
+    (dolist (row rows)
+      (destructuring-bind (octets &rest expected) row
+        (let ((got (handler-bind ((encoding-transcode-error
+                                    (lambda (e) (use-value (code-char #xFFFD) e))))
+                     (string-code-points
+                      (read-all-chars (stream-over (apply #'octets octets)
+                                                   :encoding encoding :line-end :lf))))))
+          (unless (equal got expected)
+            (push (list octets expected got) wrong)))))
+    (ok (null wrong)
+        (format nil "~A: ~D of ~D agree~@[, first ~S~]" codec
+                (- (length rows) (length wrong)) (length rows) (car (last wrong))))))
+
 (deftest text-stream-multibyte-continue-skips
   (ok (string= "a b"
                (handler-bind ((encoding-transcode-error #'continue))

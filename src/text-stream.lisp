@@ -213,7 +213,7 @@
                (:charset
                 (let ((codec (%text-stream-codec name)))
                   (list :codec codec
-                        :unit (make-array (max 4 (%cc-max codec))
+                        :unit (make-array (max 8 (%cc-max codec)) ; 8: %PYTHON-CJK-NEED
                                           :element-type '(unsigned-byte 8)))))
                ((:utf-16 :utf-32)
                 (list :big-endian (and (member name '(:utf-16be :utf-32be)) t))))))))
@@ -288,14 +288,33 @@
                                              (char-code (char chars 1)))
                         (char-code (char chars 0)))))))))
 
+(defun %python-cjk-need (name unit n)
+  "How many octets Python's CJK decoder for NAME wants before it judges the
+   unit UNIT [0, N) starts (N >= 1, UNIT[0] >= #x80): at end of input, fewer
+   are one error. EUC-JP #x8F (JIS X 0212) three; GB18030 with a digit
+   second four; EUC-KR #xA4 #xD4 (the KS X 1001 composition filler) eight;
+   else two."
+  (flet ((second-is (test)
+           (and (>= n 2) (funcall test (aref unit 1)))))
+    (case name
+      (:euc-jp (if (= (aref unit 0) #x8f) 3 2))
+      (:gb18030 (if (second-is (lambda (b) (<= #x30 b #x39))) 4 2))
+      (:euc-kr (if (and (= (aref unit 0) #xa4) (second-is (lambda (b) (= b #xd4)))) 8 2))
+      (t 2))))
+
 (defun %ts-charset-step (s)
   "One unit of a multi-octet charset, octet by octet: (values :CHAR code),
    :BAD, :CUT (input ends inside a character) or :EOF. The unit's octets are
-   UNIT [0, UNIT-END); octets read past it are back in PUSHBACK."
+   UNIT [0, UNIT-END); octets read past it are back in PUSHBACK.
+   Ill-formed input splits as Python's CJK codecs split it (#93): a bad unit
+   owns its first octet only and the rest is read again, unless input ends
+   before the octets Python waits for (%PYTHON-CJK-NEED): then one unit owns
+   them all."
   (with-slots (codec unit unit-end pushback) s
-    (let ((max (%cc-max codec))
+    (let ((name (text-stream-encoding s))
+          (max (%cc-max codec))
           (n 0)
-          (pending nil)) ; a bad unit owns the whole buffer: one more octet decides
+          (bad nil)) ; known bad, reading on to Python's need
       (setf unit-end 0)
       (flet ((settle (owned kind)
                (loop for i from (1- n) downto owned
@@ -306,7 +325,7 @@
           (let ((octet (%ts-octet s)))
             (when (eq octet :eof)
               (return (cond ((zerop n) :eof)
-                            (pending (settle pending :bad))
+                            (bad (settle (if (< n (%python-cjk-need name unit n)) n 1) :bad))
                             (t (settle n :cut)))))
             (setf (aref unit n) octet)
             (incf n)
@@ -314,15 +333,20 @@
             (when (and (= n 1) (< octet #x80))
               (setf unit-end 1)
               (return (values :char octet)))
-            (multiple-value-bind (kind stop code) (%ts-probe codec unit n)
-              (ecase kind
-                (:whole (return (values (settle stop :char) code)))
-                (:cut (setf pending nil)
-                      (when (= n max)
-                        (return (settle n :bad))))
-                (:bad (if (or (< stop n) (= n max))
-                          (return (settle stop :bad))
-                          (setf pending stop)))))))))))
+            (let ((need (%python-cjk-need name unit n)))
+              (if bad
+                  (when (>= n need)
+                    (return (settle 1 :bad)))
+                  (multiple-value-bind (kind stop code) (%ts-probe codec unit n)
+                    ;; A cut as long as the longest character is bad.
+                    (when (and (eq kind :cut) (>= n max))
+                      (setf kind :bad))
+                    (ecase kind
+                      (:whole (return (values (settle stop :char) code)))
+                      (:cut)
+                      (:bad (if (>= n need)
+                                (return (settle 1 :bad))
+                                (setf bad t)))))))))))))
 
 (defun %ts-unit-octets (s count)
   "Read COUNT more octets into UNIT at UNIT-END. NIL when input ends first."
