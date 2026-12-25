@@ -74,13 +74,11 @@
    character (or escape sequence) that END cuts short; 0 on a character
    boundary. ENCODING: any text encoding NORMALIZE-ENCODING takes, left out
    the current default (as DECODE-OCTETS). Ill-formed octets are no cut: they
-   count 0. A transfer encoding signals ENCODING-ERROR."
+   count 0. A transfer encoding signals ENCODING-ERROR; a bad START / END a
+   TYPE-ERROR."
   (let* ((octets (%source-octets octets :decode))
          (end (or end (length octets))))
-    (check-type start (integer 0))
-    (check-type end (integer 0))
-    (assert (<= start end (length octets)) (start end)
-            "Bad range [~D, ~D) for ~D octets" start end (length octets))
+    (%check-octet-range start end (length octets))
     (%text-tail octets (%cut-encoding encoding) start end)))
 
 (defun %decode-octets-dropping (octets encoding options)

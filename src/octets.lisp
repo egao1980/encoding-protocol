@@ -24,6 +24,13 @@
   (prog1 (coerce buffer '%octets)
     (setf (fill-pointer buffer) 0)))
 
+(defun %check-octet-range (start end length)
+  "Signal TYPE-ERROR unless 0 <= START <= END <= LENGTH (#87)."
+  (unless (typep end `(integer 0 ,length))
+    (error 'type-error :datum end :expected-type `(integer 0 ,length)))
+  (unless (typep start `(integer 0 ,end))
+    (error 'type-error :datum start :expected-type `(integer 0 ,end))))
+
 (defun %simple-octet-range (value start end)
   "VALUE [START, END) as (values simple-octet-vector start end); END NIL is
    the length. VALUE may be any sequence of octets; it is copied only when it

@@ -283,21 +283,23 @@
 (defun utf-8-incomplete-tail-length (octets &key (start 0) end)
   "How many bytes (0 to 3) at the end of OCTETS [START, END) begin a
    well-formed UTF-8 sequence that END cuts short: the bytes an incremental
-   decoder holds for the next chunk. An ill-formed prefix counts 0."
+   decoder holds for the next chunk. An ill-formed prefix counts 0. A bad
+   START / END signals TYPE-ERROR."
   (let ((end (or end (length octets))))
-    (declare (type fixnum start end))
-    (%with-octets-access (ref octets)
-      (loop for i of-type fixnum from (1- end) downto (max start (- end 3))
-            unless (<= #x80 (ref i) #xBF)
-              do (let ((code 0) (needed 0) (seen 0) (lower #x80) (upper #xBF))
-                   (declare (type (unsigned-byte 21) code) (type (integer 0 3) needed seen)
-                            (type (unsigned-byte 8) lower upper))
-                   (return
-                    (loop for j of-type fixnum from i below end
-                          when (%utf-8-step (ref j) code needed seen lower upper)
-                            return 0
-                          finally (return (- end i)))))
-            finally (return 0)))))
+    (%check-octet-range start end (length octets))
+    (locally (declare (type fixnum start end))
+      (%with-octets-access (ref octets)
+        (loop for i of-type fixnum from (1- end) downto (max start (- end 3))
+              unless (<= #x80 (ref i) #xBF)
+                do (let ((code 0) (needed 0) (seen 0) (lower #x80) (upper #xBF))
+                     (declare (type (unsigned-byte 21) code) (type (integer 0 3) needed seen)
+                              (type (unsigned-byte 8) lower upper))
+                     (return
+                      (loop for j of-type fixnum from i below end
+                            when (%utf-8-step (ref j) code needed seen lower upper)
+                              return 0
+                            finally (return (- end i)))))
+              finally (return 0))))))
 
 (declaim (inline %string-code-at))
 (defun %string-code-at (string i end)

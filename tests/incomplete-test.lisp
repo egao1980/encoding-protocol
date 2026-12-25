@@ -102,6 +102,15 @@
     (ok (eql 1 (incomplete-tail-length o :encoding :utf-8 :start 0 :end 2)))
     (ok (eql 0 (incomplete-tail-length o :encoding :utf-8 :start 4)))))
 
+(deftest incomplete-bad-range-is-a-type-error
+  ;; #87: a bad START / END is a TYPE-ERROR, as for CL's sequence functions.
+  (let ((o (octets-of #x93 #xfa #x93)))
+    (dolist (args '((:end 4) (:start 4) (:start 3 :end 2) (:start -1) (:end -1)))
+      (ok (signals (apply #'incomplete-tail-length o :encoding :shift-jis args) 'type-error)
+          (format nil "incomplete-tail-length ~S" args))
+      (ok (signals (apply #'utf-8-incomplete-tail-length o args) 'type-error)
+          (format nil "utf-8-incomplete-tail-length ~S" args)))))
+
 ;;; Ill-formed input is not a cut character: the tail counts 0 and :DROP
 ;;; still signals.
 (deftest incomplete-ill-formed-tail-still-signals
