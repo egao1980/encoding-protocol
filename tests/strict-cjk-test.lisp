@@ -71,6 +71,21 @@
      ("euc-jp" '(#x61 #x8F #xAB)))
   (ok (signals (decode (apply #'octets bytes) :encoding name) 'encoding-transcode-error)))
 
+(deftest strict-cjk-private-babel-names-hidden
+  ;; #81: our Babel registrations for cp932 / gbk are no charset names, and
+  ;; error text names the charset the caller asked for.
+  (dolist (name '("cp932-python" "gbk-python" "CP932_PYTHON" :gbk-python))
+    (ok (null (find-encoding name)) (format nil "~S resolves to nothing" name))
+    (ok (signals (decode (octets #x61) :encoding name) 'encoding-unknown-encoding)))
+  (flet ((message (bytes encoding)
+           (handler-case (progn (decode (apply #'octets bytes) :encoding encoding) nil)
+             (encoding-transcode-error (e) (princ-to-string e)))))
+    (dolist (case '((:gbk (#xff #x61) ":GBK") (:cp932 (#x81 #x20) ":CP932")))
+      (destructuring-bind (encoding bytes name) case
+        (let ((text (message bytes encoding)))
+          (ok (and text (search name text) (not (search "PYTHON" text)))
+              (format nil "~S error text: ~A" encoding text)))))))
+
 ;;; Python's answers over every encodable BMP code point of each codec.
 (deftest-parametrize strict-cjk-exhaustive
     ((codec)
