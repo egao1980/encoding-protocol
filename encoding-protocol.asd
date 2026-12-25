@@ -111,6 +111,7 @@
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
                "encoding-protocol/hpack" "encoding-protocol/qpack" "encoding-protocol/text-stream"
                "trivial-gray-streams"
+               (:version "locale-protocol" "0.2.0")
                "serdes-protocol" "sexp-protocol" "process-protocol" "process-backend-uiop" (:version "rove" "0.15.1")
                (:version "rove-fixtures" "0.1.2")
                ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
@@ -139,6 +140,7 @@
                (:file "strict-cjk-test")
                (:file "text-stream-test")
                (:file "incomplete-test")
+               (:file "locale-default-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")
