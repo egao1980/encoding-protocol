@@ -127,6 +127,21 @@
                               (list s (eql dropped tail))))
             (format nil "~S ~S :drop" encoding bytes))))))
 
+(deftest incomplete-cut-tail-in-babel-replacement-mode
+  ;; #88: a cut tail is one U+FFFD to the end, as Python's errors="replace"
+  ;; (gb18030, iso2022_jp; checked 2026-12-25).
+  (dolist (case '((:gb18030 (#x61 #x81 #x30))
+                  (:gb18030 (#x61 #x81 #x30 #x81))
+                  (:gb18030 (#x61 #x81))
+                  (:iso-2022-jp (#x61 27 36))
+                  (:iso-2022-jp (#x61 27))
+                  (:iso-2022-jp (#x61 27 36 66 #x30))))
+    (destructuring-bind (encoding bytes) case
+      (let ((babel-encodings:*suppress-character-coding-errors* t))
+        (ok (equal (coerce (list #\a (code-char #xfffd)) 'string)
+                   (babel:octets-to-string (apply #'octets-of bytes) :encoding encoding))
+            (format nil "~S ~S" encoding bytes))))))
+
 ;;; Ill-formed input is not a cut character: the tail counts 0 and :DROP
 ;;; still signals.
 (deftest incomplete-ill-formed-tail-still-signals
