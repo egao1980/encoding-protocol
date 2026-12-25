@@ -231,7 +231,12 @@ All are `encoding-error`s:
     (decode octets :encoding "utf-7"))
   ```
 
-- `encoding-transcode-error` — a character the charset cannot encode (`cannot encode '€' (U+20AC) at index 2`), or malformed input octets.
+- `encoding-transcode-error` — a character the charset cannot encode (`cannot encode '€' (U+20AC) at index 2`), or malformed input octets. UTF-8, UTF-16 and UTF-32 refuse a lone surrogate, as Python does (0.22.0). On `encode` the restarts `use-value` (a string to encode in its place) and `continue` (drop the character) encode the rest (0.22.0):
+
+  ```lisp
+  (handler-bind ((encoding-transcode-error (lambda (c) (use-value "?" c))))
+    (encode "café" :encoding :ascii))   ; => #(99 97 102 63)
+  ```
 
 ## HTML character references (0.10.0)
 

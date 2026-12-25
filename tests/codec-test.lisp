@@ -230,6 +230,36 @@
     (ok (typep c 'encoding-decode-error))
     (ok (equalp #(1 300) (encoding-decode-error-source c)))))
 
+(deftest encode-unicode-lone-surrogate
+  ;; #95: UTF-8/16/32 refuse a lone surrogate, as Python and MAKE-TEXT-STREAM.
+  (let ((lone (format nil "a~Cb" (code-char #xD800))))
+    (dolist (encoding '(:utf-8 :utf-16 :utf-16le :utf-16be :utf-32 :utf-32le :utf-32be))
+      (let ((c (handler-case (encode lone :encoding encoding)
+                 (encoding-transcode-error (c) c))))
+        (ok (typep c 'encoding-transcode-error) (format nil "~S refuses" encoding))
+        (ok (eq encoding (and (typep c 'encoding-transcode-error)
+                              (encoding-transcode-error-encoding c))))))
+    (ok (equalp #(97 0 98 0)
+                (handler-bind ((encoding-transcode-error #'continue))
+                  (encode lone :encoding :utf-16le)))
+        "CONTINUE drops it")
+    (ok (equalp #(97 0 #xFD #xFF 98 0)
+                (handler-bind ((encoding-transcode-error
+                                 (lambda (c) (use-value (string (code-char #xFFFD)) c))))
+                  (encode lone :encoding :utf-16le)))
+        "USE-VALUE encodes the replacement")
+    (ok (equalp #(0 0 0 97 0 0 0 98)
+                (handler-bind ((encoding-transcode-error #'continue))
+                  (encode (format nil "a~C~Cb" (code-char #xDC00) (code-char #xD800))
+                          :encoding :utf-32be)))
+        "each lone surrogate is one error"))
+  ;; A code point past U+FFFF still encodes.
+  (ok (equalp #(#x3D #xD8 0 #xDE) (encode (code-point-string #x1F600) :encoding :utf-16le)))
+  ;; Other charsets: the same restarts.
+  (ok (equalp #(97 63 98)
+              (handler-bind ((encoding-transcode-error (lambda (c) (use-value "?" c))))
+                (encode (format nil "a~Cb" (code-char #xE9)) :encoding :ascii)))))
+
 (deftest quoted-printable
   (ok (string= "=3D" (encode #(61) :encoding :quoted-printable :columns nil)))
   (ok (equalp #(61) (decode "=3D" :encoding :quoted-printable)))

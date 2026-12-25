@@ -593,7 +593,7 @@
 
 (defun %ts-unicode-put (s code)
   "Append CODE as UTF-16 or UTF-32 in the stream's byte order to SCRATCH. A
-   lone surrogate goes to %TS-WRITE-ERROR (ENCODE would write it)."
+   lone surrogate goes to %TS-WRITE-ERROR."
   (with-slots (family big-endian scratch) s
     (flet ((put (value size)
              (dotimes (i size)

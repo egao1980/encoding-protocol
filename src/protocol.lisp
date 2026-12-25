@@ -348,23 +348,70 @@
                  (error () nil))
           return i))
 
+(defparameter *unicode-charsets*
+  '(:utf-8 :utf-16 :utf-16le :utf-16be :utf-32 :utf-32le :utf-32be)
+  "Charsets that hold every code point but no surrogate: Babel writes a lone
+   surrogate as a code unit, so ENCODE refuses it first (#95).")
+
+(defun %lone-surrogate-index (string)
+  "Index of the first surrogate in STRING that is not one half of a pair the
+   host's strings hold (+UTF-16-STRINGS+), or NIL."
+  (let ((i 0) (n (length string)))
+    (loop while (< i n)
+          do (let ((code (char-code (char string i))))
+               (cond ((and +utf-16-strings+ (%high-surrogate-p code) (< (1+ i) n)
+                           (%low-surrogate-p (char-code (char string (1+ i)))))
+                      (incf i 2))
+                     ((<= #xD800 code #xDFFF) (return i))
+                     (t (incf i)))))))
+
+(defun %unencodable-character (string encoding index cause)
+  "Signal ENCODING-TRANSCODE-ERROR for the character of STRING at INDEX.
+   Restarts: USE-VALUE (a string or character to encode in its place) and
+   CONTINUE (drop it); either encodes the rest of STRING."
+  (let ((ch (char string index)))
+    (flet ((encode-with (replacement)
+             (%babel-string-to-octets
+              (concatenate 'string (subseq string 0 index) replacement
+                           (subseq string (1+ index)))
+              encoding)))
+      (restart-case
+          (error 'encoding-transcode-error
+                 :encoding encoding
+                 :cause cause
+                 :message (format nil "cannot encode '~C' (U+~4,'0X) at index ~D"
+                                  ch (char-code ch) index))
+        (use-value (value)
+          :report "Encode another string in its place."
+          :interactive (lambda ()
+                         (format *query-io* "String: ")
+                         (force-output *query-io*)
+                         (list (read-line *query-io*)))
+          (encode-with (string value)))
+        (continue ()
+          :report "Drop this character."
+          (encode-with ""))))))
+
 (defun %babel-string-to-octets (string encoding)
   ;; Babel's own error for an unmappable character is unreliable: KOI8
   ;; encoders signal (ERROR T …), CP932 / EUC-JP a TYPE-ERROR on NIL.
   ;; Locate the character ourselves and report it.
   (or (%host-string-to-octets string encoding)
-      (handler-case
-          (babel:string-to-octets string :encoding (%babel-name encoding))
-        (error (e)
-          (let ((index (%unencodable-index string encoding)))
-            (error 'encoding-transcode-error
-                   :encoding encoding
-                   :cause e
-                   :message (if index
-                                (let ((ch (char string index)))
-                                  (format nil "cannot encode '~C' (U+~4,'0X) at index ~D"
-                                          ch (char-code ch) index))
-                                (%canonical-message e (%babel-name encoding) encoding))))))))
+      (let ((surrogate (and (member encoding *unicode-charsets*)
+                            (%lone-surrogate-index string))))
+        (if surrogate
+            (%unencodable-character string encoding surrogate nil)
+            (handler-case
+                (babel:string-to-octets string :encoding (%babel-name encoding))
+              (error (e)
+                (let ((index (%unencodable-index string encoding)))
+                  (if index
+                      (%unencodable-character string encoding index e)
+                      (error 'encoding-transcode-error
+                             :encoding encoding
+                             :cause e
+                             :message (%canonical-message e (%babel-name encoding)
+                                                          encoding))))))))))
 
 (defun %babel-octets-to-string (octets encoding)
   (or (%host-octets-to-string octets encoding)
