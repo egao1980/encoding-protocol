@@ -66,9 +66,13 @@
     (ok (char= #\日 (read-char s)))
     (ok (eql 97 (read-byte s)))
     (ok (eql 0 (read-byte s))))
-  (let ((s (stream-over (encode (string (code-char #x1F600)) :encoding :utf-16be)
-                        :encoding :utf-16be :line-end :lf)))
-    (ok (eql #x1F600 (char-code (read-char s))))
+  ;; CODE-POINT-STRING: one character, or a surrogate pair where
+  ;; CHAR-CODE-LIMIT is #x10000 (ABCL, #98).
+  (let* ((text (code-point-string #x1F600))
+         (s (stream-over (encode text :encoding :utf-16be)
+                         :encoding :utf-16be :line-end :lf))
+         (read (coerce (loop repeat (length text) collect (read-char s)) 'string)))
+    (ok (equal '(#x1F600) (string-code-points read)))
     (ok (eq :eof (read-byte s nil :eof)))))
 
 (deftest text-stream-multibyte-unread
