@@ -38,7 +38,9 @@
                                       (babel-encodings:character-coding-error-position e)))
                        (let ((restart (find-restart 'use-value e)))
                          (when restart (invoke-restart restart #xfffd))))))
-      (funcall counter octets start end 0))
+      (let ((babel-encodings:*suppress-character-coding-errors* nil))
+        ;; Replacement mode would hide the report (#89).
+        (funcall counter octets start end 0)))
     (if cut (- end cut) 0)))
 
 (defun %text-tail (octets encoding start end)

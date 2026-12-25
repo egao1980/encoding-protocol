@@ -111,6 +111,22 @@
       (ok (signals (apply #'utf-8-incomplete-tail-length o args) 'type-error)
           (format nil "utf-8-incomplete-tail-length ~S" args)))))
 
+(deftest incomplete-ignores-babel-suppress-mode
+  ;; #89: Babel's replacement mode does not hide the cut.
+  (dolist (case '((:shift_jis (#x61 #x93) 1)
+                  (:gb18030 (#x61 #x81 #x30) 2)
+                  (:euc-kr (#x61 #xb0) 1)
+                  (:iso-2022-jp (#x61 27 36) 2)))
+    (destructuring-bind (encoding bytes tail) case
+      (let ((o (apply #'octets-of bytes))
+            (babel-encodings:*suppress-character-coding-errors* t))
+        (ok (eql tail (incomplete-tail-length o :encoding encoding))
+            (format nil "~S ~S" encoding bytes))
+        (ok (equal '("a" t) (multiple-value-bind (s dropped)
+                                (decode-octets o :encoding encoding :incomplete :drop)
+                              (list s (eql dropped tail))))
+            (format nil "~S ~S :drop" encoding bytes))))))
+
 ;;; Ill-formed input is not a cut character: the tail counts 0 and :DROP
 ;;; still signals.
 (deftest incomplete-ill-formed-tail-still-signals
