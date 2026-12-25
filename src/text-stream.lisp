@@ -74,9 +74,18 @@
    through the charset's own Babel decoder and encoder. Stateful ISO-2022-JP
    is not one of them.")
 
+(defun %text-stream-family (name)
+  "How a text stream codes the canonical, loaded encoding NAME: :SINGLE,
+   :UTF-8, :CHARSET, :UTF-16 or :UTF-32; NIL when it cannot."
+  (cond ((eq name :utf-8) :utf-8)
+        ((member name '(:utf-16 :utf-16le :utf-16be)) :utf-16)
+        ((member name '(:utf-32 :utf-32le :utf-32be)) :utf-32)
+        ((member name *text-stream-charsets*) :charset)
+        ((%single-octet-encoding-p name) :single)))
+
 (defun %text-stream-encoding (encoding)
-  "The canonical keyword of ENCODING and a fresh codec for one text stream
-   (see %MAKE-TEXT-STREAM-CODEC) when a text stream can use it."
+  "The canonical keyword of ENCODING and its family (see %TEXT-STREAM-FAMILY)
+   when a text stream can use it."
   (let ((name (normalize-encoding encoding)))
     ;; Before %TEXT-ENCODING: it would call :BASE64 an unknown charset.
     (unless (eq :text (%encoding-family name))
@@ -84,113 +93,28 @@
              :message (format nil "~S is a transfer encoding; a text stream needs a character set"
                               name)))
     (let* ((name (%text-encoding name))
-           (codec (%make-text-stream-codec name)))
-      (unless codec
+           (family (%text-stream-family name)))
+      (unless family
         (error 'encoding-error
                :message (format nil "text streams support single-octet charsets, :UTF-8, ~
                                      :UTF-16(LE/BE), :UTF-32(LE/BE) and ~{~S~^ ~}, not ~S"
                                 *text-stream-charsets* name)))
-      (values name codec))))
+      (values name family))))
 
-(defstruct (%ts-codec (:constructor nil) (:copier nil) (:predicate nil))
-  "How one text stream reads and writes its family of encodings: see
-   %CODEC-READ-CODE and %CODEC-PUT. One per stream: it may hold state.")
-
-(defstruct (%single-octet-codec (:include %ts-codec) (:conc-name %soc-) (:copier nil)
-                                (:constructor %make-single-octet-codec (decode encode)))
-  "A single-octet charset, through tables built from Babel's answers."
-  (decode nil :type simple-vector :read-only t) ; octet → character | NIL
-  (encode nil :type hash-table :read-only t))   ; code → octet
-
-(defstruct (%utf-8-codec (:include %ts-codec) (:conc-name %u8c-) (:copier nil)
-                         (:constructor %make-utf-8-codec ()))
-  "UTF-8, through the incremental decoder and ENCODE-UTF-8."
-  (decoder (make-utf-8-decoder) :read-only t))
-
-(defstruct (%unit-codec (:include %ts-codec) (:constructor nil) (:copier nil) (:predicate nil))
-  "A family read one unit at a time by %CODEC-STEP, its octets in the
-   stream's UNIT.")
-
-(defstruct (%charset-codec (:include %unit-codec) (:conc-name %cc-) (:copier nil)
+(defstruct (%charset-codec (:conc-name %cc-)
                            (:constructor %make-charset-codec (counter decoder encoder max)))
   "The Babel functions of one multi-octet charset, and buffers for one character."
   (counter nil :type function :read-only t) ; code-point counter: whole / cut / ill-formed
   (decoder nil :type function :read-only t)
   (encoder nil :type function :read-only t)
-  (max 1 :type (integer 1 8) :read-only t) ; octets of the longest character; UNIT holds 8
+  (max 1 :type (integer 1) :read-only t)   ; octets of the longest character
   (chars (make-string 2) :read-only t)     ; one character, or a pair on +UTF-16-STRINGS+
   (out (make-array 16 :element-type '(unsigned-byte 8)) :read-only t))
-
-(defstruct (%unicode-codec (:include %unit-codec) (:conc-name %uc-) (:constructor nil)
-                           (:copier nil) (:predicate nil))
-  "UTF-16 or UTF-32 through code-unit readers here (Babel's replacement mode
-   loses octets after a lone surrogate, #53)."
-  (size 2 :type (member 2 4) :read-only t) ; octets per code unit
-  (big-endian nil)                       ; read byte order
-  (write-big-endian nil :read-only t)    ; write byte order
-  (bom-read nil)                         ; BOM form: the first character read looks for a BOM
-  (bom-write nil))                       ; BOM form: octets to write before the first character
-
-(defstruct (%utf-16-codec (:include %unicode-codec (size 2)) (:copier nil)
-                          (:constructor %make-utf-16-codec
-                                        (big-endian write-big-endian &optional bom-read bom-write))))
-
-(defstruct (%utf-32-codec (:include %unicode-codec (size 4)) (:copier nil)
-                          (:constructor %make-utf-32-codec
-                                        (big-endian write-big-endian &optional bom-read bom-write))))
 
 (defun %text-stream-codec (name)
   "The %CHARSET-CODEC of the loaded charset NAME. The functions are looked up
    once: later LOAD-CHARSETS calls copy Babel's tables, not the functions."
   (multiple-value-call #'%make-charset-codec (%babel-coders (%babel-name name))))
-
-(defun %make-text-stream-codec (name)
-  "A fresh codec for one text stream in the canonical, loaded encoding NAME;
-   NIL when a text stream cannot use it."
-  (case name
-    (:utf-8 (%make-utf-8-codec))
-    ;; BOM forms (#94): read order from a BOM, big-endian without one (as
-    ;; DECODE); written little-endian after FF FE (as ENCODE).
-    (:utf-16 (%make-utf-16-codec t nil t '(#xff #xfe)))
-    (:utf-16le (%make-utf-16-codec nil nil))
-    (:utf-16be (%make-utf-16-codec t t))
-    (:utf-32 (%make-utf-32-codec t nil t '(#xff #xfe 0 0)))
-    (:utf-32le (%make-utf-32-codec nil nil))
-    (:utf-32be (%make-utf-32-codec t t))
-    (t (cond ((member name *text-stream-charsets*) (%text-stream-codec name))
-             ((%single-octet-encoding-p name)
-              (destructuring-bind (decode . encode) (%single-octet-tables name)
-                (%make-single-octet-codec decode encode)))))))
-
-(defgeneric %codec-read-code (codec s)
-  (:documentation "The code point of the next character of the text stream S,
-   :EOF, or a character a restart of %TS-READ-ERROR returned. LAST is empty
-   on entry; the octets taken go there."))
-
-(defgeneric %codec-step (codec s)
-  (:documentation "The next unit of S: (values :CHAR code), :BAD, :CUT (input
-   ends inside a character) or :EOF, its octets in UNIT [0, UNIT-END);
-   octets read past it are back in PUSHBACK. Never signals."))
-
-(defgeneric %codec-after-cr (codec s)
-  (:documentation "Under :CRLF, after a CR: #\\Newline when an LF follows, else
-   #\\Return with what was looked at left unread. Never signals: ill-formed
-   or cut octets after the CR are reported by the next READ-CHAR."))
-
-(defgeneric %codec-reset (codec)
-  (:documentation "Forget a character partly read (CLEAR-INPUT).")
-  (:method ((codec %ts-codec)) nil)
-  (:method ((codec %utf-8-codec)) (utf-8-decoder-reset (%u8c-decoder codec))))
-
-(defgeneric %codec-put (codec s code)
-  (:documentation "Append the octets of the code point CODE to the SCRATCH of S;
-   one the encoding cannot hold goes to %TS-WRITE-ERROR."))
-
-(defgeneric %codec-take-preamble (codec)
-  (:documentation "Octets to write before the first character, once: the BOM
-   of a BOM form.")
-  (:method ((codec %ts-codec)) nil)
-  (:method ((codec %unicode-codec)) (shiftf (%uc-bom-write codec) nil)))
 
 ;;; The stream
 
@@ -199,10 +123,18 @@
                :documentation "The binary stream of (UNSIGNED-BYTE 8).")
    (encoding :initarg :encoding :reader text-stream-encoding
              :documentation "The canonical encoding keyword.")
-   (codec :initarg :codec)   ; a %TS-CODEC: how the encoding's family reads and writes
+   (family :initarg :family)                 ; :SINGLE :UTF-8 :CHARSET :UTF-16 :UTF-32
    (crlf-p :initarg :crlf-p :initform nil)
-   (unit :initform (make-array 8 :element-type '(unsigned-byte 8))) ; 8: %PYTHON-CJK-NEED
-   (unit-end :initform 0)    ; UNIT [0, UNIT-END): octets of the unit %CODEC-STEP read
+   (decode :initarg :decode :initform nil)   ; single-octet: octet → character | NIL
+   (encode :initarg :encode :initform nil)   ; single-octet: code → octet
+   (decoder :initarg :decoder :initform nil) ; :UTF-8: a UTF-8-DECODER
+   (codec :initarg :codec :initform nil)     ; :CHARSET: a %CHARSET-CODEC
+   (big-endian :initarg :big-endian :initform nil) ; :UTF-16 / :UTF-32 read byte order
+   (write-big-endian :initarg :write-big-endian :initform nil) ; and write byte order
+   (bom-read :initarg :bom-read :initform nil) ; BOM form: the first character read looks for a BOM
+   (bom-write :initarg :bom-write :initform nil) ; BOM form: octets to write before the first character
+   (unit :initarg :unit :initform (make-array 4 :element-type '(unsigned-byte 8)))
+   (unit-end :initform 0)    ; UNIT [0, UNIT-END): octets of the unit %TS-STEP read
    (pushback :initform (make-array 8 :element-type '(unsigned-byte 8)
                                      :adjustable t :fill-pointer 0)) ; LIFO, read first
    (last :initform (make-array 4 :element-type '(unsigned-byte 8)
@@ -267,16 +199,34 @@
    same :ABORT."
   (check-type binary stream)
   (check-type line-end (member :lf :crlf))
-  (multiple-value-bind (name codec) (%text-stream-encoding encoding)
+  (multiple-value-bind (name family) (%text-stream-encoding encoding)
     (let ((in (input-stream-p binary))
           (out (output-stream-p binary)))
       (unless (or in out)
         (error "~S is neither an input nor an output stream." binary))
-      (make-instance (cond ((and in out) '%text-io-stream)
-                           (in '%text-input-stream)
-                           (t '%text-output-stream))
-                     :underlying binary :encoding name :codec codec
-                     :crlf-p (eq line-end :crlf)))))
+      (apply #'make-instance
+             (cond ((and in out) '%text-io-stream)
+                   (in '%text-input-stream)
+                   (t '%text-output-stream))
+             :underlying binary :encoding name :family family :crlf-p (eq line-end :crlf)
+             (ecase family
+               (:utf-8 (list :decoder (make-utf-8-decoder)))
+               (:single
+                (destructuring-bind (decode . encode) (%single-octet-tables name)
+                  (list :decode decode :encode encode)))
+               (:charset
+                (let ((codec (%text-stream-codec name)))
+                  (list :codec codec
+                        :unit (make-array (max 8 (%cc-max codec)) ; 8: %PYTHON-CJK-NEED
+                                          :element-type '(unsigned-byte 8)))))
+               ((:utf-16 :utf-32)
+                (if (member name '(:utf-16 :utf-32))
+                    ;; BOM forms (#94): read order from a BOM, big-endian
+                    ;; without one (as DECODE); written as ENCODE writes them.
+                    (list :big-endian t :write-big-endian nil :bom-read t
+                          :bom-write (if (eq name :utf-16) '(#xff #xfe) '(#xff #xfe 0 0)))
+                    (let ((big (and (member name '(:utf-16be :utf-32be)) t)))
+                      (list :big-endian big :write-big-endian big)))))))))
 
 (defmethod stream-element-type ((s text-stream))
   'character)
@@ -348,13 +298,15 @@
       (:euc-kr (if (and (= (aref unit 0) #xa4) (second-is (lambda (b) (= b #xd4)))) 8 2))
       (t 2))))
 
-(defmethod %codec-step ((codec %charset-codec) s)
-  "One unit of a multi-octet charset, octet by octet.
+(defun %ts-charset-step (s)
+  "One unit of a multi-octet charset, octet by octet: (values :CHAR code),
+   :BAD, :CUT (input ends inside a character) or :EOF. The unit's octets are
+   UNIT [0, UNIT-END); octets read past it are back in PUSHBACK.
    Ill-formed input splits as Python's CJK codecs split it (#93): a bad unit
    owns its first octet only and the rest is read again, unless input ends
    before the octets Python waits for (%PYTHON-CJK-NEED): then one unit owns
    them all."
-  (with-slots (unit unit-end pushback) s
+  (with-slots (codec unit unit-end pushback) s
     (let ((name (text-stream-encoding s))
           (max (%cc-max codec))
           (n 0)
@@ -403,68 +355,79 @@
                (incf unit-end)))
     t))
 
-(defun %ts-code-unit (octets start size big-endian)
-  "The SIZE-octet code unit at OCTETS [START, START + SIZE), in that byte order."
-  (let ((code 0))
-    (dotimes (i size code)
-      (let ((octet (aref octets (+ start i))))
-        (setf code (if big-endian
-                       (logior (ash code 8) octet)
-                       (logior code (ash octet (* 8 i)))))))))
+(defun %ts-code-unit (s start size)
+  "The SIZE-octet code unit at UNIT [START, START + SIZE), in the stream's
+   byte order."
+  (with-slots (unit big-endian) s
+    (let ((code 0))
+      (dotimes (i size code)
+        (let ((octet (aref unit (+ start i))))
+          (setf code (if big-endian
+                         (logior (ash code 8) octet)
+                         (logior code (ash octet (* 8 i))))))))))
 
-(defmethod %codec-step ((codec %utf-16-codec) s)
-  "One UTF-16 unit. A lone low surrogate owns its two octets; a high
-   surrogate followed by anything but a low one owns its two, and the next
-   unit is read again."
-  (%ts-read-bom codec s)
+(defun %ts-utf-16-step (s)
+  "One UTF-16 unit, as %TS-CHARSET-STEP. A lone low surrogate owns its two
+   octets; a high surrogate followed by anything but a low one owns its two,
+   and the next unit is read again."
   (with-slots (unit unit-end pushback) s
-    (let ((big (%uc-big-endian codec)))
-      (setf unit-end 0)
-      (cond ((%ts-unit-octets s 2)
-             (let ((u1 (%ts-code-unit unit 0 2 big)))
-               (cond ((%low-surrogate-p u1) :bad)
-                     ((not (%high-surrogate-p u1)) (values :char u1))
-                     ((not (%ts-unit-octets s 2)) :cut)
-                     (t (let ((u2 (%ts-code-unit unit 2 2 big)))
-                          (if (%low-surrogate-p u2)
-                              (values :char (%combine-surrogates u1 u2))
-                              (progn (vector-push-extend (aref unit 3) pushback)
-                                (vector-push-extend (aref unit 2) pushback)
-                                (setf unit-end 2)
-                                :bad)))))))
-            ((zerop unit-end) :eof)
-            (t :cut)))))
+    (setf unit-end 0)
+    (cond ((%ts-unit-octets s 2)
+           (let ((u1 (%ts-code-unit s 0 2)))
+             (cond ((%low-surrogate-p u1) :bad)
+                   ((not (%high-surrogate-p u1)) (values :char u1))
+                   ((not (%ts-unit-octets s 2)) :cut)
+                   (t (let ((u2 (%ts-code-unit s 2 2)))
+                        (if (%low-surrogate-p u2)
+                            (values :char (%combine-surrogates u1 u2))
+                            (progn (vector-push-extend (aref unit 3) pushback)
+                              (vector-push-extend (aref unit 2) pushback)
+                              (setf unit-end 2)
+                              :bad)))))))
+          ((zerop unit-end) :eof)
+          (t :cut))))
 
-(defmethod %codec-step ((codec %utf-32-codec) s)
-  "One UTF-32 unit. A surrogate or a value past U+10FFFF owns its four octets."
-  (%ts-read-bom codec s)
-  (with-slots (unit unit-end) s
+(defun %ts-utf-32-step (s)
+  "One UTF-32 unit, as %TS-CHARSET-STEP. A surrogate or a value past
+   U+10FFFF owns its four octets."
+  (with-slots (unit-end) s
     (setf unit-end 0)
     (cond ((%ts-unit-octets s 4)
-           (let ((code (%ts-code-unit unit 0 4 (%uc-big-endian codec))))
+           (let ((code (%ts-code-unit s 0 4)))
              (if (or (<= #xd800 code #xdfff) (> code #x10ffff))
                  :bad
                  (values :char code))))
           ((zerop unit-end) :eof)
           (t :cut))))
 
-(defun %ts-read-bom (codec s)
+(defun %ts-read-bom (s)
   "BOM forms, before the first character: take a byte order mark and read in
    its order; without one read big-endian and leave the octets, as DECODE."
-  (when (%uc-bom-read codec)
-    (setf (%uc-bom-read codec) nil)
-    (let* ((size (%uc-size codec))
+  (with-slots (family bom-read big-endian) s
+    (setf bom-read nil)
+    (let* ((size (if (eq family :utf-16) 2 4))
            (octets (make-array size :element-type '(unsigned-byte 8) :fill-pointer 0)))
       (loop repeat size
             for octet = (%ts-octet s)
             until (eq octet :eof)
             do (vector-push octet octets))
-      (flet ((mark-p (big-endian)
-               (and (= size (fill-pointer octets))
-                    (= #xfeff (%ts-code-unit octets 0 size big-endian)))))
-        (cond ((mark-p nil) (setf (%uc-big-endian codec) nil))
-              ((mark-p t) (setf (%uc-big-endian codec) t))
-              (t (%ts-unread-octets s octets)))))))
+      (let ((got (coerce octets 'list)))
+        (cond ((equal got (if (= size 2) '(#xff #xfe) '(#xff #xfe 0 0)))
+               (setf big-endian nil))
+              ((equal got (if (= size 2) '(#xfe #xff) '(0 0 #xfe #xff)))
+               (setf big-endian t))
+              (t (setf big-endian t)
+                 (%ts-unread-octets s octets)))))))
+
+(defun %ts-step (s)
+  "The next unit of a :CHARSET, :UTF-16 or :UTF-32 stream: (values :CHAR
+   code), :BAD, :CUT or :EOF, its octets in UNIT [0, UNIT-END). Never signals."
+  (when (slot-value s 'bom-read)
+    (%ts-read-bom s))
+  (ecase (slot-value s 'family)
+    (:charset (%ts-charset-step s))
+    (:utf-16 (%ts-utf-16-step s))
+    (:utf-32 (%ts-utf-32-step s))))
 
 (defun %ts-keep-unit (s)
   "Append the octets of the unit %TS-STEP read to LAST."
@@ -482,81 +445,74 @@
 (defun %ts-read-code (s)
   "The code point of the next character, :EOF, or a character a restart of
    %TS-READ-ERROR returned. Records the octets taken in LAST."
-  (with-slots (codec last pair) s
+  (with-slots (decode decoder last pushback pair) s
     (setf (fill-pointer last) 0
           pair nil)
-    (%codec-read-code codec s)))
+    (cond
+      (decode
+       (let ((octet (%ts-octet s)))
+         (if (eq octet :eof)
+             :eof
+             (let ((char (svref decode octet)))
+               (vector-push-extend octet last)
+               (if char
+                   (char-code char)
+                   (%ts-read-error s last "octet does not decode"))))))
+      (decoder
+       (loop
+         (let ((octet (%ts-octet s)))
+           (when (eq octet :eof)
+             (return (if (plusp (utf-8-decoder-pending decoder))
+                         (progn (utf-8-decoder-reset decoder)
+                           (%ts-read-error s last "input ends inside a UTF-8 character"))
+                         :eof)))
+           (let ((pending (utf-8-decoder-pending decoder)))
+             (multiple-value-bind (code reprocess) (utf-8-decoder-byte decoder octet)
+               (cond (reprocess
+                      ;; OCTET ended the bad subpart without belonging to it.
+                      (vector-push-extend octet pushback)
+                      (return (%ts-read-error s last "ill-formed UTF-8")))
+                     (t
+                      (vector-push-extend octet last)
+                      (cond ((null code))
+                            ;; #xFFFD from a lone octet is the error mark; a
+                            ;; real U+FFFD (EF BF BD) completes with PENDING 2.
+                            ((and (= code #xFFFD) (zerop pending))
+                             (return (%ts-read-error s last "ill-formed UTF-8")))
+                            (t (return code))))))))))
+      (t
+       (multiple-value-bind (kind code) (%ts-step s)
+         (%ts-keep-unit s)
+         (ecase kind
+           (:eof :eof)
+           (:char code)
+           (:bad (%ts-read-error s last "octets do not decode"))
+           (:cut (%ts-read-error s last "input ends inside a character"))))))))
 
-(defmethod %codec-read-code ((codec %single-octet-codec) s)
-  (let ((octet (%ts-octet s))
-        (last (slot-value s 'last)))
-    (if (eq octet :eof)
-        :eof
-        (let ((char (svref (%soc-decode codec) octet)))
-          (vector-push-extend octet last)
-          (if char
-              (char-code char)
-              (%ts-read-error s last "octet does not decode"))))))
+(defun %ts-linefeed-octet-p (s octet)
+  (let ((decode (slot-value s 'decode)))
+    (if decode
+        (eql #\Newline (svref decode octet))
+        (= octet 10))))
 
-(defmethod %codec-read-code ((codec %utf-8-codec) s)
-  (let ((decoder (%u8c-decoder codec)))
-    (with-slots (last pushback) s
-      (loop
-        (let ((octet (%ts-octet s)))
-          (when (eq octet :eof)
-            (return (if (plusp (utf-8-decoder-pending decoder))
-                        (progn (utf-8-decoder-reset decoder)
-                          (%ts-read-error s last "input ends inside a UTF-8 character"))
-                        :eof)))
-          (let ((pending (utf-8-decoder-pending decoder)))
-            (multiple-value-bind (code reprocess) (utf-8-decoder-byte decoder octet)
-              (cond (reprocess
-                     ;; OCTET ended the bad subpart without belonging to it.
-                     (vector-push-extend octet pushback)
-                     (return (%ts-read-error s last "ill-formed UTF-8")))
-                    (t
-                     (vector-push-extend octet last)
-                     (cond ((null code))
-                           ;; #xFFFD from a lone octet is the error mark; a
-                           ;; real U+FFFD (EF BF BD) completes with PENDING 2.
-                           ((and (= code #xFFFD) (zerop pending))
-                            (return (%ts-read-error s last "ill-formed UTF-8")))
-                           (t (return code))))))))))))
-
-(defmethod %codec-read-code ((codec %unit-codec) s)
-  (multiple-value-bind (kind code) (%codec-step codec s)
-    (%ts-keep-unit s)
-    (let ((last (slot-value s 'last)))
-      (ecase kind
-        (:eof :eof)
-        (:char code)
-        (:bad (%ts-read-error s last "octets do not decode"))
-        (:cut (%ts-read-error s last "input ends inside a character"))))))
-
-(defun %ts-after-cr-octet (s linefeed-p)
-  "%CODEC-AFTER-CR for a family whose LF is one octet: LINEFEED-P tells it."
-  (let ((octet (%ts-octet s)))
-    (cond ((eq octet :eof) #\Return)
-          ((funcall linefeed-p octet)
-           (vector-push-extend octet (slot-value s 'last))
-           #\Newline)
-          (t (vector-push-extend octet (slot-value s 'pushback))
-             #\Return))))
-
-(defmethod %codec-after-cr ((codec %single-octet-codec) s)
-  (let ((decode (%soc-decode codec)))
-    (%ts-after-cr-octet s (lambda (octet) (eql #\Newline (svref decode octet))))))
-
-(defmethod %codec-after-cr ((codec %utf-8-codec) s)
-  (%ts-after-cr-octet s (lambda (octet) (= octet 10))))
-
-(defmethod %codec-after-cr ((codec %unit-codec) s)
-  (multiple-value-bind (kind code) (%codec-step codec s)
-    (cond ((and (eq kind :char) (= code 10))
-           (%ts-keep-unit s)            ; LAST: the CR's octets, then the LF's
-           #\Newline)
-          (t (%ts-unread-unit s)
-             #\Return))))
+(defun %ts-after-cr (s)
+  "Under :CRLF, after a CR: #\\Newline when an LF follows, else #\\Return
+   with what was looked at left unread. Never signals: ill-formed or cut
+   octets after the CR are reported by the next READ-CHAR."
+  (if (member (slot-value s 'family) '(:single :utf-8))
+      (let ((octet (%ts-octet s)))
+        (cond ((eq octet :eof) #\Return)
+              ((%ts-linefeed-octet-p s octet)
+               (vector-push-extend octet (slot-value s 'last))
+               #\Newline)
+              (t (vector-push-extend octet (slot-value s 'pushback))
+                 #\Return)))
+      (multiple-value-bind (kind code) (%ts-step s)
+        (cond ((and (eq kind :char) (= code 10))
+               (%ts-keep-unit s)            ; LAST: the CR's octets, then the LF's
+               #\Newline)
+              (t (%ts-unread-unit s)
+                 #\Return)))))
 
 (defmethod trivial-gray-streams:stream-read-char ((s %text-input-stream))
   (with-slots (low pair crlf-p) s
@@ -564,7 +520,7 @@
         (prog1 low (setf low nil))
         (let ((code (%ts-read-code s)))
           (cond ((or (characterp code) (eq code :eof)) code)
-                ((and crlf-p (= code 13)) (%codec-after-cr (slot-value s 'codec) s))
+                ((and crlf-p (= code 13)) (%ts-after-cr s))
                 ((and +utf-16-strings+ (>= code #x10000))
                  (let ((units '()))
                    (%with-code-point-units (unit code) (push unit units))
@@ -609,12 +565,12 @@
     (trivial-gray-streams:stream-read-char s)))
 
 (defmethod trivial-gray-streams:stream-clear-input ((s %text-input-stream))
-  (with-slots (low pair last pushback codec) s
+  (with-slots (low pair last pushback decoder) s
     (setf low nil
           pair nil
           (fill-pointer last) 0
           (fill-pointer pushback) 0)
-    (%codec-reset codec)
+    (when decoder (utf-8-decoder-reset decoder))
     (clear-input (text-stream-underlying s))
     nil))
 
@@ -655,13 +611,15 @@
         :report "Drop this character."
         nil))))
 
-(defmethod %codec-put ((codec %charset-codec) s code)
-  "Through the charset's own Babel encoder; a code point it cannot hold goes
-   to %TS-WRITE-ERROR after the Babel condition has unwound."
+(defun %ts-charset-put (s code)
+  "Append the octets of CODE in the stream's multi-octet charset to SCRATCH,
+   through the charset's own Babel encoder; one it cannot hold goes to
+   %TS-WRITE-ERROR after the Babel condition has unwound."
   (let ((scratch (slot-value s 'scratch)))
     (if (< code #x80)
         (vector-push-extend code scratch)
-        (let* ((chars (%cc-chars codec))
+        (let* ((codec (slot-value s 'codec))
+               (chars (%cc-chars codec))
                (out (%cc-out codec))
                (n (%babel-encode-code-point (%cc-encoder codec) chars (%ts-fill-chars chars code) out)))
           (if n
@@ -677,59 +635,57 @@
       (incf i))
     i))
 
-(defun %ts-put-unit (scratch value size big-endian)
-  "Append the SIZE-octet code unit VALUE to SCRATCH in that byte order."
-  (dotimes (i size)
-    (vector-push-extend (ldb (byte 8 (* 8 (if big-endian (- size 1 i) i))) value)
-                        scratch)))
+(defun %ts-unicode-put (s code)
+  "Append CODE as UTF-16 or UTF-32 in the stream's byte order to SCRATCH. A
+   lone surrogate goes to %TS-WRITE-ERROR."
+  (with-slots (family (big-endian write-big-endian) scratch) s
+    (flet ((put (value size)
+             (dotimes (i size)
+               (vector-push-extend
+                (ldb (byte 8 (* 8 (if big-endian (- size 1 i) i))) value)
+                scratch))))
+      (cond ((<= #xd800 code #xdfff) (%ts-write-error s code))
+            ((eq family :utf-32) (put code 4))
+            ((< code #x10000) (put code 2))
+            (t (let ((c (- code #x10000)))
+                 (put (+ #xd800 (ash c -10)) 2)
+                 (put (+ #xdc00 (ldb (byte 10 0) c)) 2)))))))
 
-(defmethod %codec-put ((codec %utf-16-codec) s code)
-  "A lone surrogate goes to %TS-WRITE-ERROR."
-  (let ((scratch (slot-value s 'scratch))
-        (big (%uc-write-big-endian codec)))
-    (cond ((<= #xd800 code #xdfff) (%ts-write-error s code))
-          ((< code #x10000) (%ts-put-unit scratch code 2 big))
-          (t (let ((offset (- code #x10000)))
-               (%ts-put-unit scratch (+ #xd800 (ash offset -10)) 2 big)
-               (%ts-put-unit scratch (+ #xdc00 (ldb (byte 10 0) offset)) 2 big))))))
-
-(defmethod %codec-put ((codec %utf-32-codec) s code)
-  "A lone surrogate goes to %TS-WRITE-ERROR."
-  (if (<= #xd800 code #xdfff)
-      (%ts-write-error s code)
-      (%ts-put-unit (slot-value s 'scratch) code 4 (%uc-write-big-endian codec))))
-
-(defmethod %codec-put ((codec %single-octet-codec) s code)
-  (let ((octet (gethash code (%soc-encode codec))))
-    (if octet
-        (vector-push-extend octet (slot-value s 'scratch))
-        (%ts-write-error s code))))
-
-(defmethod %codec-put ((codec %utf-8-codec) s code)
-  (let ((scratch (slot-value s 'scratch)))
-    (cond ((< code #x80) (vector-push-extend code scratch))
-          ;; ENCODE-UTF-8 would turn a lone surrogate into U+FFFD.
-          ((<= #xD800 code #xDFFF) (%ts-write-error s code))
-          (t (loop for octet across (encode-utf-8 (code-point-string code))
-                   do (vector-push-extend octet scratch))))))
+(defun %ts-encode-code (s code)
+  "Append the octets of the code point CODE to SCRATCH."
+  (with-slots (family encode scratch) s
+    (ecase family
+      (:single
+       (let ((octet (gethash code encode)))
+         (if octet
+             (vector-push-extend octet scratch)
+             (%ts-write-error s code))))
+      (:utf-8
+       (cond ((< code #x80) (vector-push-extend code scratch))
+             ;; ENCODE-UTF-8 would turn a lone surrogate into U+FFFD.
+             ((<= #xD800 code #xDFFF) (%ts-write-error s code))
+             (t (loop for octet across (encode-utf-8 (code-point-string code))
+                      do (vector-push-extend octet scratch)))))
+      (:charset (%ts-charset-put s code))
+      ((:utf-16 :utf-32) (%ts-unicode-put s code)))))
 
 (defun %ts-encode-char (s char)
   "Append the octets of CHAR to SCRATCH (line ends, surrogate pairs)."
-  (with-slots (codec high crlf-p column) s
+  (with-slots (high crlf-p column) s
     (let ((code (char-code char)))
       (cond ((and +utf-16-strings+ high)
              (let ((h high))
                (setf high nil)
                (if (%low-surrogate-p code)
-                   (%codec-put codec s (%combine-surrogates h code))
+                   (%ts-encode-code s (%combine-surrogates h code))
                    (progn (%ts-write-error s h)
                      (%ts-encode-char s char)))))
             ((and +utf-16-strings+ (%high-surrogate-p code))
              (setf high code))
             ((and crlf-p (char= char #\Newline))
-             (%codec-put codec s 13)
-             (%codec-put codec s 10))
-            (t (%codec-put codec s code)))
+             (%ts-encode-code s 13)
+             (%ts-encode-code s 10))
+            (t (%ts-encode-code s code)))
       (if (char= char #\Newline)
           (setf column 0)
           (when column (incf column))))))
@@ -743,8 +699,8 @@
         (binary (text-stream-underlying s)))
     (unwind-protect
          (progn
-           (when (plusp (fill-pointer scratch))
-             (dolist (octet (%codec-take-preamble (slot-value s 'codec)))
+           (when (and (slot-value s 'bom-write) (plusp (fill-pointer scratch)))
+             (dolist (octet (shiftf (slot-value s 'bom-write) nil))
                (write-byte octet binary)))
            (loop for octet across scratch do (write-byte octet binary)))
       (setf (fill-pointer scratch) 0))))
