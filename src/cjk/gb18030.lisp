@@ -55,7 +55,13 @@
         (unless (<= #x81 b1 #xfe)
           (fail 'babel-encodings:character-decoding-error))
         (when (>= (+ i 3) end)
-          (fail 'babel-encodings:end-of-input-in-character))
+          ;; A cut only while the octets present can still begin a four-byte form.
+          (when (and (< (+ i 2) end) (not (<= #x81 (funcall get (+ i 2)) #xfe)))
+            (fail 'babel-encodings:character-decoding-error))
+          (return-from %gb18030-decode-four
+            (values (%decode-failure (vector b1) (multibyte-charset-name charset) buffer i
+                                     'babel-encodings:end-of-input-in-character)
+                    end)))
         (let ((b2 (funcall get (1+ i)))
               (b3 (funcall get (+ i 2)))
               (b4 (funcall get (+ i 3))))

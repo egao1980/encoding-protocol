@@ -47,9 +47,13 @@
   (when (= (funcall get i) #x8f)
     (let ((name (multibyte-charset-name charset)))
       (if (>= (+ i 2) end)
-          (values (%decode-failure (vector #x8f) name buffer i
-                                   'babel-encodings:end-of-input-in-character)
-                  end)
+          (let ((lead (and (< (1+ i) end) (funcall get (1+ i)))))
+            (if (and lead (not (%lead-row-p *jisx0212-table* lead)))
+                (values (%decode-failure (vector #x8f lead) name buffer i)
+                        (if (< lead #x80) (1+ i) end))
+                (values (%decode-failure (vector #x8f) name buffer i
+                                         'babel-encodings:end-of-input-in-character)
+                        end)))
           (let* ((lead (funcall get (1+ i)))
                  (trail (funcall get (+ i 2)))
                  (code (code-table-ref *jisx0212-table* lead trail)))
