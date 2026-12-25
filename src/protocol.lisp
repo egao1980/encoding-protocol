@@ -464,10 +464,17 @@
         (encode encoded :encoding :utf-8)
         encoded)))
 
-(defun decode-octets (octets &key encoding (pad t pad-p) (strict nil strict-p))
-  (apply #'decode octets :encoding encoding
-         (append (when pad-p (list :pad pad))
-                 (when strict-p (list :strict strict)))))
+(defun decode-octets (octets &key encoding (pad t pad-p) (strict nil strict-p)
+                               (incomplete :error))
+  "DECODE with ENCODING, PAD, STRICT. INCOMPLETE :ERROR (default) signals on a
+   character END cuts short; :DROP decodes without that tail and returns
+   (values string dropped-octets), see INCOMPLETE-TAIL-LENGTH."
+  (check-type incomplete (member :error :drop))
+  (let ((options (append (when pad-p (list :pad pad))
+                         (when strict-p (list :strict strict)))))
+    (if (eq incomplete :drop)
+        (%decode-octets-dropping octets encoding options)
+        (apply #'decode octets :encoding encoding options))))
 
 (defun use-encoding-backend (&key (encoding :utf-8) (pad t) strict)
   (let ((backend (make-encoding-backend :encoding encoding :pad pad :strict strict)))

@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.19.0"
+  :version "0.20.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -26,7 +26,8 @@
                (:file "charset-loading")
                (:file "charset-engine")
                (:file "single-byte-tables")
-               (:file "single-byte-charsets"))
+               (:file "single-byte-charsets")
+               (:file "incomplete"))
   :in-order-to ((test-op (test-op "encoding-protocol/tests"))))
 
 ;;; Charsets Babel lacks, one system each. ENCODE / DECODE / NORMALIZE-ENCODING
@@ -137,6 +138,7 @@
                (:file "babel-adapter-test")
                (:file "strict-cjk-test")
                (:file "text-stream-test")
+               (:file "incomplete-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")

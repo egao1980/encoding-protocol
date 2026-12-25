@@ -72,6 +72,15 @@
                            (- trail trail-min)))))
         (and (plusp code) code)))))
 
+(defun %lead-row-p (table lead)
+  "True when some trail octet completes LEAD in the two-byte TABLE."
+  (declare (type code-table table) (type (unsigned-byte 8) lead))
+  (let ((trail-min (code-table-trail-min table))
+        (trail-max (code-table-trail-max table)))
+    (and trail-min
+         (loop for trail from trail-min to trail-max
+                 thereis (code-table-ref table lead trail)))))
+
 (declaim (inline code-table-encoding))
 (defun code-table-encoding (table code)
   "Packed octets for CODE, or NIL when TABLE cannot encode it."
@@ -90,9 +99,16 @@
 
 (defun %decode-failure (octets encoding buffer position
                         &optional (type 'babel-encodings:character-decoding-error))
-  (unless babel-encodings:*suppress-character-coding-errors*
-    (error type :octets octets :encoding encoding :buffer buffer :position position))
-  #xfffd)
+  ;; TYPE END-OF-INPUT-IN-CHARACTER only for the proper prefix of a well-formed
+  ;; sequence, and the decoder then goes on at END: INCOMPLETE-TAIL-LENGTH
+  ;; reads the cut from that report.
+  (if babel-encodings:*suppress-character-coding-errors*
+      #xfffd
+      (restart-case
+          (error type :octets octets :encoding encoding :buffer buffer :position position)
+        (use-value (code)
+          :report "Use a code point for the ill-formed octets."
+          code))))
 
 (defun %encode-failure (code encoding buffer position)
   (unless babel-encodings:*suppress-character-coding-errors*
@@ -129,7 +145,10 @@
        (values (%decode-failure (vector lead) name buffer i) (1+ i)))
       ((>= (1+ i) end)
        (values (%decode-failure (vector lead) name buffer i
-                                'babel-encodings:end-of-input-in-character)
+                                ;; A lead no trail completes is ill-formed, not cut.
+                                (if (%lead-row-p table lead)
+                                    'babel-encodings:end-of-input-in-character
+                                    'babel-encodings:character-decoding-error))
                end))
       (t
        (let* ((trail (funcall get (1+ i)))

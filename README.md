@@ -385,6 +385,37 @@ socket. The core system does not need it.
 Single-octet charsets use tables built once per charset from Babel's own
 mapping. An octet Babel maps to U+FFFD (an undefined slot) does not decode.
 
+## Buffers cut mid-character (0.20.0)
+
+Output kept up to a byte limit can end inside a character. Drop that tail and
+decode the rest:
+
+```lisp
+(decode-octets #(#x61 #xe6 #x97) :encoding :utf-8 :incomplete :drop)
+;; => "a", 2
+(incomplete-tail-length #(#x61 #x00 #x3d #xd8) :encoding :utf-16le)
+;; => 2 (a high surrogate without its low one)
+```
+
+- `(incomplete-tail-length octets &key encoding (start 0) end)`: how many
+  octets at the end of OCTETS [START, END) begin a well-formed character, or
+  escape sequence, that END cuts short. 0 on a character boundary. ENCODING
+  is any text encoding `normalize-encoding` takes, left out the current
+  default (as `decode-octets`).
+- `decode-octets … :incomplete :drop` decodes without that tail and returns
+  `(values string dropped)`. `:incomplete :error` (the default) keeps today's
+  behaviour. Any other value signals `type-error`.
+- Every text encoding: single-octet charsets 0; UTF-8 as
+  `utf-8-incomplete-tail-length`; UTF-16 an odd octet and a lone high
+  surrogate; UTF-32 length mod 4; Shift_JIS, CP932, EUC-JP, GB2312, GBK,
+  GB18030, Big5, EUC-KR, CP949 and ISO-2022-JP from the charset's own
+  decoder, scanned from START. ISO-2022-JP ending in double-byte mode without
+  the reset escape is complete.
+- Ill-formed octets are no cut: such a tail counts 0, so `:drop` still
+  signals `encoding-transcode-error`, as do malformed octets before the tail.
+- An unknown name signals `encoding-unknown-encoding`. A transfer encoding
+  (`:base64`, …) signals `encoding-error`.
+
 ## License
 
 MIT

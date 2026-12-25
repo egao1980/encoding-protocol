@@ -89,7 +89,8 @@
                                                  (if (eq action :incomplete)
                                                      'babel-encodings:end-of-input-in-character
                                                      'babel-encodings:character-decoding-error))
-                                (incf i length))))))
+                                ;; A cut escape runs to END.
+                                (if (eq action :incomplete) (setf i end) (incf i length)))))))
                  ((>= c #x80)
                   (funcall emit (%decode-failure (vector c) name buffer i) (incf i)))
                  ((or (< c #x20) (eq g0 :ascii))
@@ -98,7 +99,9 @@
                   (funcall emit (or (car (rassoc c *jisx0201-roman*)) c) (incf i)))
                  ((>= (1+ i) end)
                   (funcall emit (%decode-failure (vector c) name buffer i
-                                                 'babel-encodings:end-of-input-in-character)
+                                                 (if (%lead-row-p table c)
+                                                     'babel-encodings:end-of-input-in-character
+                                                     'babel-encodings:character-decoding-error))
                            (setf i end)))
                  (t
                   (let* ((trail (funcall get (1+ i)))
