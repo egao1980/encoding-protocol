@@ -72,7 +72,7 @@
           'encoding-unknown-encoding))
   ;; Transfer encodings and multibyte charsets other than UTF-8 are refused.
   (ok (signals (make-text-stream (octet-stream) :encoding :base64) 'encoding-error))
-  (ok (signals (make-text-stream (octet-stream) :encoding "shift_jis") 'encoding-error)))
+  (ok (signals (make-text-stream (octet-stream) :encoding "iso-2022-jp") 'encoding-error)))
 
 (deftest text-stream-latin-1-is-octet-transparent
   (let* ((all (loop for i below 256 collect i))

@@ -1,0 +1,142 @@
+(in-package #:encoding-protocol/tests)
+
+;;; Issue #91: MAKE-TEXT-STREAM over multi-byte charsets and UTF-16 / UTF-32
+;;; (process-backend-uiop#65). Expected octets come from ENCODE, which matches
+;;; Python's codecs; ill-formed input splits as Python's errors="replace".
+
+(defparameter *multibyte-samples*
+  (let ((astral (string (code-char #x1F600))))
+    `((:shift_jis . "a日本語b")
+      (:cp932 . "a日本語①b")
+      (:euc-jp . "a日本語b")
+      (:gbk . "a中文測b")
+      (:gb2312 . "a中文b")
+      (:gb18030 . ,(concatenate 'string "a中文" astral "b"))
+      (:big5 . "a中文b")
+      (:euc-kr . "a한국어b")
+      (:cp949 . "a한국어똠b")
+      (:utf-16le . ,(concatenate 'string "aé日" astral "b"))
+      (:utf-16be . ,(concatenate 'string "aé日" astral "b"))
+      (:utf-32le . ,(concatenate 'string "aé日" astral "b"))
+      (:utf-32be . ,(concatenate 'string "aé日" astral "b"))))
+  "Encoding → a string it can encode, with multi-octet characters.")
+
+(defun stream-over (octets &rest args)
+  (apply #'make-text-stream (apply #'octet-stream (coerce octets 'list)) args))
+
+(defun read-all-chars (stream)
+  (with-output-to-string (out)
+    (loop for c = (read-char stream nil :eof)
+          until (eq c :eof)
+          do (write-char c out))))
+
+(deftest text-stream-multibyte-accepted
+  (loop for (encoding . nil) in *multibyte-samples*
+        do (ok (eq (normalize-encoding encoding)
+                   (text-stream-encoding (make-text-stream (octet-stream) :encoding encoding)))
+               (format nil "~S accepted" encoding))))
+
+(deftest text-stream-multibyte-refused
+  ;; Stateful ISO-2022-JP and the BOM forms :UTF-16 / :UTF-32 stay refused.
+  (dolist (encoding '(:iso-2022-jp :utf-16 :utf-32))
+    (ok (signals (make-text-stream (octet-stream) :encoding encoding) 'encoding-error)
+        (format nil "~S refused" encoding))))
+
+(deftest text-stream-multibyte-read
+  (loop for (encoding . sample) in *multibyte-samples*
+        do (ok (string= sample (read-all-chars (stream-over (encode sample :encoding encoding)
+                                                            :encoding encoding :line-end :lf)))
+               (format nil "~S reads ~S" encoding sample))))
+
+(deftest text-stream-multibyte-write
+  (loop for (encoding . sample) in *multibyte-samples*
+        do (let* ((binary (octet-stream))
+                  (s (make-text-stream binary :encoding encoding :line-end :lf)))
+             (write-string sample s)
+             (finish-output s)
+             (ok (equal (coerce (encode sample :encoding encoding) 'list) (written binary))
+                 (format nil "~S writes ~S" encoding sample)))))
+
+(deftest text-stream-multibyte-octet-position
+  ;; READ-CHAR takes exactly one character's octets; READ-BYTE gets the next.
+  (let ((s (stream-over (encode "日a" :encoding :gb18030) :encoding :gb18030 :line-end :lf)))
+    (ok (char= #\日 (read-char s)))
+    (ok (eql 97 (read-byte s))))
+  (let ((s (stream-over (encode "日a" :encoding :utf-16le) :encoding :utf-16le :line-end :lf)))
+    (ok (char= #\日 (read-char s)))
+    (ok (eql 97 (read-byte s)))
+    (ok (eql 0 (read-byte s))))
+  (let ((s (stream-over (encode (string (code-char #x1F600)) :encoding :utf-16be)
+                        :encoding :utf-16be :line-end :lf)))
+    (ok (eql #x1F600 (char-code (read-char s))))
+    (ok (eq :eof (read-byte s nil :eof)))))
+
+(deftest text-stream-multibyte-unread
+  ;; UNREAD-CHAR puts the character's octets back.
+  (let ((s (stream-over (encode "日a" :encoding :gb18030) :encoding :gb18030 :line-end :lf)))
+    (let ((c (read-char s)))
+      (unread-char c s)
+      (ok (eql #xc8 (read-byte s)))
+      (ok (eql #xd5 (read-byte s)))
+      (ok (char= #\a (read-char s)))))
+  (let ((s (stream-over (encode "中x" :encoding :big5) :encoding :big5 :line-end :lf)))
+    (ok (char= #\中 (peek-char nil s)))
+    (ok (char= #\中 (read-char s)))
+    (ok (char= #\x (read-char s)))))
+
+(deftest text-stream-multibyte-ill-formed
+  ;; Each error is ENCODING-TRANSCODE-ERROR; USE-VALUE gives the character to
+  ;; read in its place. Characters and errors as Python's errors="replace".
+  (dolist (case '((:shift_jis (#x61 #x81 #x20 #x62) "a? b")
+                  (:gb18030 (#x61 #x81 #x30 #x7a #x62) "a?0zb")
+                  (:gb18030 (#x61 #x81 #x30) "a?")
+                  (:euc-kr (#x61 #xb0 #xa1 #xff #x62) "a가?b")
+                  (:big5 (#x61 #xa4) "a?")
+                  (:utf-16le (#x61 0 0 #xd8 #x62 0) "a?b")
+                  (:utf-16be (0 #x61 0) "a?")
+                  (:utf-32le (#x61 0 0 0 0 0 #x11 0 #x62 0 0 0) "a?b")))
+    (destructuring-bind (encoding bytes expected) case
+      (let ((errors 0))
+        (ok (string= expected
+                     (handler-bind ((encoding-transcode-error
+                                      (lambda (e)
+                                        (declare (ignore e))
+                                        (incf errors)
+                                        (use-value #\?))))
+                       (read-all-chars (stream-over bytes :encoding encoding :line-end :lf))))
+            (format nil "~S ~S reads ~S" encoding bytes expected))
+        (ok (eql 1 errors) (format nil "~S ~S: one error" encoding bytes))))))
+
+(deftest text-stream-multibyte-continue-skips
+  (ok (string= "a b"
+               (handler-bind ((encoding-transcode-error #'continue))
+                 (read-all-chars (stream-over '(#x61 #x81 #x20 #x62)
+                                              :encoding :shift_jis :line-end :lf))))))
+
+(deftest text-stream-multibyte-unencodable
+  ;; A character the charset cannot hold signals from the write call, before
+  ;; any of its octets reach BINARY.
+  (let* ((binary (octet-stream))
+         (s (make-text-stream binary :encoding :shift_jis :line-end :lf)))
+    (write-char #\a s)
+    (ok (signals (write-char (code-char #x1F600) s) 'encoding-transcode-error))
+    (ok (signals (write-char #\한 s) 'encoding-transcode-error))
+    (finish-output s)
+    (ok (equal '(97) (written binary)))))
+
+(deftest text-stream-multibyte-crlf
+  ;; Line ends are characters: CR LF encoded in the charset.
+  (let* ((binary (octet-stream))
+         (s (make-text-stream binary :encoding :gb18030 :line-end :crlf)))
+    (write-line "中" s)
+    (finish-output s)
+    (ok (equal (append (coerce (encode "中" :encoding :gb18030) 'list) '(13 10))
+               (written binary))))
+  (let* ((binary (octet-stream))
+         (s (make-text-stream binary :encoding :utf-16le :line-end :crlf)))
+    (write-line "a" s)
+    (finish-output s)
+    (ok (equal '(97 0 13 0 10 0) (written binary))))
+  (let ((s (stream-over '(97 0 13 0 10 0 98 0) :encoding :utf-16le :line-end :crlf)))
+    (ok (string= "a" (read-line s)))
+    (ok (string= "b" (read-line s nil)))))

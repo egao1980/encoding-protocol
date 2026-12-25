@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.20.1"
+  :version "0.21.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -139,6 +139,7 @@
                (:file "strict-cjk-test")
                (:file "text-stream-test")
                (:file "incomplete-test")
+               (:file "text-stream-multibyte-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")
