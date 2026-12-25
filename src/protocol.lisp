@@ -121,6 +121,26 @@
   "The Babel encoding name for the canonical keyword ENCODING."
   (or (cdr (assoc encoding *babel-charset-names*)) encoding))
 
+(defun %babel-alias-p (name)
+  "True when NAME is our Babel name for a charset whose own name Babel holds
+   (:CP932-PYTHON): no charset name for callers (#81)."
+  (and (rassoc name *babel-charset-names*) t))
+
+(defun %canonical-message (condition babel-name encoding)
+  "CONDITION's text, naming ENCODING where Babel names BABEL-NAME (#81)."
+  (let ((text (princ-to-string condition)))
+    (if (eq babel-name encoding)
+        text
+        (let ((old (prin1-to-string babel-name))
+              (new (prin1-to-string encoding)))
+          (with-output-to-string (out)
+            (loop with start = 0
+                  for hit = (search old text :start2 start)
+                  do (write-string text out :start start :end hit)
+                  while hit
+                  do (write-string new out)
+                     (setf start (+ hit (length old)))))))))
+
 (defvar *auto-load-charsets* t
   "True (the default): ENCODE, DECODE and NORMALIZE-ENCODING load the ASDF
    system of a charset in *OPTIONAL-CHARSETS* the first time it is used. NIL:
@@ -160,9 +180,10 @@
         (cdr *babel-encoding-names*)
         (let ((table (make-hash-table :test 'equal)))
           (dolist (name names)
-            (dolist (alias (cons name (babel-encodings:enc-aliases
-                                       (babel-encodings:get-character-encoding name))))
-              (setf (gethash (%encoding-key alias) table) name)))
+            (unless (%babel-alias-p name)
+              (dolist (alias (cons name (babel-encodings:enc-aliases
+                                         (babel-encodings:get-character-encoding name))))
+                (setf (gethash (%encoding-key alias) table) name))))
           (setf *babel-encoding-names* (cons (length names) table))
           table))))
 
@@ -170,6 +191,7 @@
   "True when ENCODING is a Babel encoding name or alias keyword, ours (see
    *BABEL-CHARSET-NAMES*) for the names we define."
   (and (keywordp encoding)
+       (not (%babel-alias-p encoding))
        (let ((encoding (%babel-name encoding)))
          (or (and (member encoding *private-babel-encodings*) t)
              (let ((name (gethash (%encoding-key encoding) (%babel-encoding-names))))
@@ -342,7 +364,7 @@
                                 (let ((ch (char string index)))
                                   (format nil "cannot encode '~C' (U+~4,'0X) at index ~D"
                                           ch (char-code ch) index))
-                                (princ-to-string e))))))))
+                                (%canonical-message e (%babel-name encoding) encoding))))))))
 
 (defun %babel-octets-to-string (octets encoding)
   (or (%host-octets-to-string octets encoding)
@@ -352,7 +374,7 @@
           (error 'encoding-transcode-error
                  :encoding encoding
                  :cause e
-                 :message (princ-to-string e)))
+                 :message (%canonical-message e (%babel-name encoding) encoding)))
         (error (e)
           ;; Babel's multibyte decoders fail on truncated or unmapped input with
           ;; TYPE-ERROR / index errors rather than a coding error.
