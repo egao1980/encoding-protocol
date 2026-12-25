@@ -364,10 +364,20 @@ socket. The core system does not need it.
   (read-line s))                      ; CR LF ends the line
 ```
 
-- `(make-text-stream binary &key (encoding :utf-8) (line-end :lf))`. The
-  result is an input stream, an output stream or both, as BINARY is.
-  `text-stream-underlying` is BINARY, `text-stream-encoding` the canonical
-  keyword.
+- `(make-text-stream binary &key encoding line-end)`. The result is an input
+  stream, an output stream or both, as BINARY is. `text-stream-underlying` is
+  BINARY, `text-stream-encoding` the canonical keyword.
+- Defaults come from the current locale (0.23.0; before: `:utf-8`, `:lf`).
+  Left out or NIL, ENCODING and LINE-END are `locale-protocol`'s parameters
+  `:encoding` and `:line-end`, read when the stream is made. Name both for a
+  wire protocol or a file format. The string codecs (`encode`, `decode`, ...)
+  stay UTF-8 whatever the locale is.
+
+  ```lisp
+  (stack-locale:with-locale-parameters (:encoding :windows-1251 :line-end :crlf)
+    (text-stream-encoding (make-text-stream socket)))   ; => :CP1251
+  ```
+
 - Encodings: `:utf-8`, `:utf-16le`, `:utf-16be`, `:utf-32le`, `:utf-32be`,
   single-octet charsets (ASCII, ISO-8859-x, cp125x, KOI8-x, cp437, cp866,
   mac-roman, TIS-620, EBCDIC) and the multi-octet charsets Shift_JIS, CP932,

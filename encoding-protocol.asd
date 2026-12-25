@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.22.2"
+  :version "0.23.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -103,7 +103,7 @@
 
 (defsystem "encoding-protocol/text-stream"
   :description "A character stream over a binary stream in a text encoding (Gray streams)"
-  :depends-on ("encoding-protocol" "trivial-gray-streams")
+  :depends-on ("encoding-protocol" "trivial-gray-streams" (:version "locale-protocol" "0.2.0"))
   :pathname "src"
   :components ((:file "text-stream")))
 
@@ -111,6 +111,7 @@
   :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
                "encoding-protocol/hpack" "encoding-protocol/qpack" "encoding-protocol/text-stream"
                "trivial-gray-streams"
+               (:version "locale-protocol" "0.2.0")
                "serdes-protocol" "sexp-protocol" "process-protocol" "process-backend-uiop" (:version "rove" "0.15.1")
                (:version "rove-fixtures" "0.1.2")
                ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
@@ -140,6 +141,7 @@
                (:file "text-stream-test")
                (:file "incomplete-test")
                (:file "bounds-test")
+               (:file "locale-default-test")
                (:file "text-stream-multibyte-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")

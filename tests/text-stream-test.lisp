@@ -69,7 +69,8 @@
 (deftest text-stream-encoding-names
   ;; Any name NORMALIZE-ENCODING knows; the slot holds the canonical keyword.
   (ok (eq :iso-8859-1 (text-stream-encoding (make-text-stream (octet-stream) :encoding "latin-1"))))
-  (ok (eq :utf-8 (text-stream-encoding (make-text-stream (octet-stream)))))
+  (ok (eq :utf-8 (stack-locale:with-locale-parameters (:encoding :utf-8 :line-end :lf)
+                   (text-stream-encoding (make-text-stream (octet-stream))))))
   (ok (eq :cp1252 (text-stream-encoding (make-text-stream (octet-stream) :encoding "windows-1252"))))
   (ok (signals (make-text-stream (octet-stream) :encoding "x-no-such-charset")
           'encoding-unknown-encoding))
@@ -215,8 +216,9 @@
       (ok (string= "d" line))
       (ok missing-newline-p)))
   ;; :LF (the default) passes both octets through as they are.
-  (let ((s (make-text-stream (octet-stream 97 13 10) :encoding :iso-8859-1)))
-    (ok (string= (format nil "a~C" #\Return) (read-line s))))
+  (stack-locale:with-locale-parameters (:encoding :utf-8 :line-end :lf)
+    (let ((s (make-text-stream (octet-stream 97 13 10) :encoding :iso-8859-1)))
+      (ok (string= (format nil "a~C" #\Return) (read-line s)))))
   (ok (signals (make-text-stream (octet-stream) :line-end :cr-lf-typo) 'error)))
 
 (deftest text-stream-close-passes-through
