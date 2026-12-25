@@ -78,9 +78,12 @@
   (subtypep (stream-element-type stream) 'character))
 
 (defun %not-octets (source direction)
-  (error (if (eq direction :encode) 'encoding-encode-error 'encoding-decode-error)
-         :source source
-         :message (format nil "cannot treat ~S as octets" (type-of source))))
+  ;; Only ENCODING-DECODE-ERROR has a SOURCE slot (#97: ABCL rejects the
+  ;; unknown initarg).
+  (let ((message (format nil "cannot treat ~S as octets" (type-of source))))
+    (if (eq direction :encode)
+        (error 'encoding-encode-error :message message)
+        (error 'encoding-decode-error :source source :message message))))
 
 (defun %source-octets (source direction)
   "SOURCE as an octet vector, for every family: octets as they are, a general

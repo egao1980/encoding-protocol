@@ -220,6 +220,16 @@
   (ok (equalp #() (expand-rle-runs '())))
   (ok (signals (encode #(1 300) :encoding :rle) 'encoding-encode-error)))
 
+(deftest not-octets-source-conditions
+  ;; #97: ENCODING-ENCODE-ERROR has no SOURCE slot; ABCL rejected the initarg.
+  (dolist (encoding '(:rle :base64 :base16 :quoted-printable))
+    (ok (signals (encode #(1 300) :encoding encoding) 'encoding-encode-error)
+        (format nil "~S encode" encoding)))
+  (let ((c (handler-case (decode #(1 300) :encoding :rle)
+             (encoding-decode-error (c) c))))
+    (ok (typep c 'encoding-decode-error))
+    (ok (equalp #(1 300) (encoding-decode-error-source c)))))
+
 (deftest quoted-printable
   (ok (string= "=3D" (encode #(61) :encoding :quoted-printable :columns nil)))
   (ok (equalp #(61) (decode "=3D" :encoding :quoted-printable)))
