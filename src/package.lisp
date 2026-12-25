@@ -140,6 +140,7 @@
            #:make-text-stream
            #:text-stream
            #:text-stream-underlying
-           #:text-stream-encoding))
+           #:text-stream-encoding
+           #:incomplete-tail-length))
 
 (in-package #:encoding-protocol)

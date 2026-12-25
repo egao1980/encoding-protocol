@@ -137,6 +137,7 @@
                (:file "babel-adapter-test")
                (:file "strict-cjk-test")
                (:file "text-stream-test")
+               (:file "incomplete-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")

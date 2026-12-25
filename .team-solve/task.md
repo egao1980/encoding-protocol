@@ -3,58 +3,60 @@ system: encoding-protocol
 test-system: encoding-protocol/tests
 ---
 
-# A character stream over a binary stream (issue #54)
+# Decode a buffer cut mid-character (issue #79)
 
-https://github.com/egao1980/encoding-protocol/issues/54
+https://github.com/egao1980/encoding-protocol/issues/79
 
-mail-backend-smtp reads and writes SMTP through
-`flexi-streams:make-flexi-stream` (Latin-1, LF) over io-socket's binary
-stream. The stack's own layer replaces it.
+process-backend-uiop keeps at most `:output-limit` bytes of a child's
+output and decodes them. The cut can split a character. Today only UTF-8 has
+a helper (`utf-8-incomplete-tail-length`); UTF-16, Shift_JIS, GB18030, ...
+output cut mid-character fails to decode (process-backend-uiop#55).
 
 ## Locked decisions
 
-- **Where.** A secondary system `encoding-protocol/text-stream`
-  (`src/text-stream.lisp`, already in the `.asd`), depending on
-  `encoding-protocol` and `trivial-gray-streams`. The core stays Babel-only.
-  Symbols are exported from the `encoding-protocol` package (as the hpack
-  system's are).
 - **API.**
-  - `(make-text-stream binary &key (encoding :utf-8) (line-end :lf))` → a
-    `text-stream`. BINARY is any stream of `(unsigned-byte 8)`, input, output
-    or both. ENCODING is any name `normalize-encoding` takes; an unknown one
-    signals `encoding-unknown-encoding`.
-  - `text-stream` (class), readers `text-stream-underlying` (BINARY) and
-    `text-stream-encoding` (the canonical keyword).
-- **Encodings.** Single-octet text charsets (ASCII, ISO-8859-x, cp125x,
-  koi8-x, cp437, cp866, mac-roman, tis-620, cp874, …) and `:utf-8` (with the
-  existing incremental UTF-8 decoder). Anything else, a transfer encoding or
-  another multibyte charset, signals an `encoding-error` from
-  `make-text-stream`.
-- **Characters.** An octet sequence that does not decode, or a character
-  the encoding cannot hold, signals `encoding-transcode-error` (at the write
-  or at the latest at `finish-output`). Input ending inside a UTF-8 character
-  is the same error.
-- **Bivalent.** `stream-element-type` is a subtype of `character`, but
-  `read-byte`, `write-byte` and octet `write-sequence` work and keep order
-  with the character operations. `read-char` takes exactly the octets of one
-  character, so `read-byte` after it gets the next octet. `peek-char`,
-  `unread-char`, `read-char-no-hang`, `read-line` work.
-- **Line ends.** `:lf` (default): no translation. `:crlf`: `#\Newline` is
-  written as CR LF; CR LF reads as one `#\Newline`, a lone LF also reads as
-  `#\Newline`, a lone CR stays `#\Return`. Any other value is an `error`
-  at construction.
-- **Pass-through.** `finish-output`, `force-output` reach BINARY. `close`
-  flushes pending output, then closes BINARY with the same `:abort`.
-- **Dependents.** mail-backend-smtp (mail-protocol) drops flexi-streams for
-  `make-text-stream` … `:encoding :iso-8859-1`: filed there when this ships.
-  io-protocol's private UTF-8 character view may move onto it later (not part
-  of this slice).
+  - `(incomplete-tail-length octets &key encoding (start 0) end)` → an
+    integer ≥ 0: how many octets at the end of OCTETS [START, END) begin a
+    well-formed character (or escape sequence) that END cuts short. 0 when
+    the range ends on a character boundary. Exported from `encoding-protocol`
+    (the export is already in `src/package.lisp`).
+  - `decode-octets` takes `:incomplete`, `:error` (default: today's
+    behaviour) or `:drop`. With `:drop` it decodes OCTETS without that tail
+    and returns `(values string dropped)`, DROPPED being the tail length (0
+    for a whole buffer). Any other value: `type-error`.
+  - `decode` (the generic) keeps its lambda list; only `decode-octets`
+    grows the keyword.
+- **Encoding.** ENCODING is any name `normalize-encoding` takes; left out,
+  the current default, as `decode-octets` uses it (`*encoding*`). An unknown
+  name signals `encoding-unknown-encoding`. A transfer encoding (`:base64`,
+  ...) signals `encoding-error` from `incomplete-tail-length` and from
+  `decode-octets :incomplete :drop`.
+- **Every text encoding the library knows.** Single-octet charsets: always
+  0. UTF-8: equal to `utf-8-incomplete-tail-length`. UTF-16LE / BE: an odd
+  octet, a high surrogate without its low one (2 or 3 octets). UTF-32LE /
+  BE: length mod 4. Multi-byte CJK (Shift_JIS, EUC-JP, GB18030, GBK, Big5,
+  EUC-KR, ...): a lead octet or a partial sequence at a character boundary,
+  found by scanning from START (trail octets overlap lead ranges).
+  ISO-2022-JP (stateful): a cut escape sequence, or a cut double-byte
+  character in a double-byte mode; ending in a double-byte mode without the
+  reset escape is complete.
+- **Ill-formed input is not a cut.** A tail that is not the prefix of any
+  well-formed character counts 0, so `:drop` still signals
+  `encoding-transcode-error` for it. Malformed octets before the tail signal
+  as without `:drop`.
+- **No private tables.** Use the charset knowledge the library already has
+  (Babel encodings and the library's own charset systems).
+- **Dependents.** process-backend-uiop#55 calls
+  `decode-octets … :incomplete :drop` for a cut capture, for every encoding,
+  and drops its UTF-8-only branch: filed there when this ships.
 - **Ship.** Minor version bump; README section; a row in
   `cl-stack/docs/capabilities/encoding-protocol.md` (separate docs PR); a
   demo in `cl-stack-demos/harness/encoding` (new public API).
 
 ## Acceptance
 
-`tests/text-stream-test.lisp` (an in-memory Gray binary stream records
-what reaches BINARY). All other tests stay green. At contract time the ten
-`text-stream-*` tests failed (undefined `make-text-stream`); nothing else.
+`tests/incomplete-test.lisp`. All other tests stay green. At contract time
+the thirteen `incomplete-*` / `decode-octets-*` tests failed (undefined
+`incomplete-tail-length`, unknown `:incomplete` keyword); nothing else.
+Expected values come from per-character encodings and today's decoder on
+whole prefixes, checked in a live image.
