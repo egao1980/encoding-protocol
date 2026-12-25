@@ -24,6 +24,40 @@
   (prog1 (coerce buffer '%octets)
     (setf (fill-pointer buffer) 0)))
 
+(defun %push-octets (value buffer)
+  "Append VALUE, an octet or a sequence of octets, to BUFFER. NIL, with
+   nothing appended, when VALUE is neither."
+  (flet ((octet-p (x) (typep x '(unsigned-byte 8))))
+    (cond ((octet-p value) (vector-push-extend value buffer) t)
+          ((and (typep value 'sequence) (every #'octet-p value))
+           (map nil (lambda (b) (vector-push-extend b buffer)) value)
+           t))))
+
+(defun %recover-octets (buffer default message &rest error-args
+                        &key source position character continue-report)
+  "The restart contract of the text-to-octets decoders (#103): signal
+   ENCODING-DECODE-ERROR with MESSAGE and ERROR-ARGS, offering CONTINUE
+   (CONTINUE-REPORT: append DEFAULT, an octet or octet sequence) and
+   USE-VALUE (append the octet or octet sequence given). A USE-VALUE value
+   that is neither signals ENCODING-DECODE-ERROR, with no restarts."
+  (declare (ignore continue-report))
+  (multiple-value-bind (action value)
+      (apply #'%decode-error message
+             :use-value-report "Use a supplied octet or octet sequence."
+             error-args)
+    (if (eq action :use-value)
+        (unless (%push-octets value buffer)
+          (%decode-error (format nil "USE-VALUE ~S is not an octet or a sequence of octets"
+                                 value)
+                         :source source :position position :character character))
+        (%push-octets default buffer))))
+
+(defun %write-hex-octet (marker octet stream)
+  "Write MARKER, then OCTET as two upper-case hex digits (%XX, =XX)."
+  (write-char marker stream)
+  (write-char (schar (%hex-digits nil) (ash octet -4)) stream)
+  (write-char (schar (%hex-digits nil) (logand octet #xF)) stream))
+
 (defun %check-octet-range (start end length)
   "Signal TYPE-ERROR unless 0 <= START <= END <= LENGTH (#87)."
   (unless (typep end `(integer 0 ,length))

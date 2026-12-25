@@ -30,9 +30,7 @@
                (incf col))
              (emit-encoded (byte)
                (need 3)
-               (write-char #\= out)
-               (write-char (schar (%hex-digits nil) (ash byte -4)) out)
-               (write-char (schar (%hex-digits nil) (logand byte 15)) out)
+               (%write-hex-octet #\= byte out)
                (incf col 3)))
       (loop for i from 0 below (length octets)
             for b = (aref octets i)
@@ -76,22 +74,16 @@
                         (char= (char text (1+ j)) #\Newline))
                    (+ j 2)
                    (1+ j)))
-             (put (value)
-               (if (integerp value)
-                   (vector-push-extend value octets)
-                   (map nil (lambda (b) (vector-push-extend b octets)) value)))
              (bad (c message default)
-               (multiple-value-bind (action value)
-                   (%decode-error message :source text :position i :character c
-                                          :continue-report (if (char= c #\=)
-                                                               "Keep the = as an octet."
-                                                               "Use the character's UTF-8 octets.")
-                                          :use-value-report "Use a supplied octet or octet sequence.")
-                 (put (if (eq action :use-value) value default))))
+               (%recover-octets octets default message
+                                :source text :position i :character c
+                                :continue-report (if (char= c #\=)
+                                                     "Keep the = as an octet."
+                                                     "Use the character's UTF-8 octets.")))
              (octet (c)
                (let ((code (char-code c)))
                  (if (< code 256)
-                     (put code)
+                     (vector-push-extend code octets)
                      (bad c "quoted-printable text holds a character over #xFF"
                           (encode-utf-8 (string c)))))))
       (loop while (< i n)
@@ -105,7 +97,7 @@
                         ((and (< (+ i 2) n)
                               (%hex-digit-p (char text (1+ i)))
                               (%hex-digit-p (char text (+ i 2))))
-                         (put (%hex-byte (char text (1+ i)) (char text (+ i 2))))
+                         (vector-push-extend (%hex-byte (char text (1+ i)) (char text (+ i 2))) octets)
                          (incf i 3))
                         (t
                          (bad c "invalid quoted-printable escape" 61)
@@ -115,7 +107,7 @@
                       (if (line-break-p j)
                           (setf i j)
                           (loop while (< i j)
-                                do (put (char-code (char text i)))
+                                do (vector-push-extend (char-code (char text i)) octets)
                                    (incf i)))))
                    (t
                     (octet c)

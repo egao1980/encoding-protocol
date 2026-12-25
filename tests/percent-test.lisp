@@ -90,3 +90,29 @@
               (handler-case (percent-decode "a%C3%28")
                 (encoding-decode-error (e) e))))
       "a UTF-8 error reports the octet position"))
+
+(deftest-parametrize text-to-octets-use-value-checked
+    ((decoder input)
+     :ids ("percent" "quoted-printable")
+     ((lambda (s) (percent-decode-octets s)) "a%zz")
+     ((lambda (s) (decode s :encoding :quoted-printable)) "a=zz"))
+  ;; #103: USE-VALUE with a value that is not an octet or octet sequence
+  ;; signals ENCODING-DECODE-ERROR, not a raw TYPE-ERROR.
+  (let ((c (handler-case
+               (let ((first t))
+                 (handler-bind ((encoding-decode-error
+                                  (lambda (e)
+                                    (when first
+                                      (setf first nil)
+                                      (use-value "not octets" e)))))
+                   (funcall decoder input)))
+             (error (e) e))))
+    (ok (typep c 'encoding-decode-error))
+    (ok (eql 1 (encoding-decode-error-position c))))
+  ;; Valid values: one octet, a sequence.
+  (ok (equalp #(97 1 2 122 122)
+              (handler-bind ((encoding-decode-error (lambda (e) (use-value '(1 2) e))))
+                (funcall decoder input))))
+  (ok (equalp #(97 0 122 122)
+              (handler-bind ((encoding-decode-error (lambda (e) (use-value 0 e))))
+                (funcall decoder input)))))
