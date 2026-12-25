@@ -30,3 +30,18 @@
     (ok (equal '("babel-adapter") (mapcar #'pathname-name files))
         (format nil "babel internals only in src/babel-adapter.lisp, found in ~{~A~^, ~}"
                 (mapcar #'enough-namestring files)))))
+
+(deftest-parametrize babel-driven-from-the-adapter
+    ((file) ("src/text-stream.lisp") ("src/incomplete.lisp"))
+  ;; #105: coder lookup, report mode and stepping over bad input go through
+  ;; src/babel-adapter.lisp; these files name no Babel symbol at all.
+  (let ((marker (concatenate 'string "bab" "el")))
+    (ok (not (with-open-file (in (asdf:system-relative-pathname "encoding-protocol" file)
+                                 :external-format :utf-8)
+               (loop for line = (read-line in nil nil)
+                     while line
+                     thereis (or (search (concatenate 'string marker "-encodings:") line
+                                         :test #'char-equal)
+                                 (search (concatenate 'string "(" marker ":") line
+                                         :test #'char-equal)))))
+        (format nil "~A names no Babel symbol" file))))

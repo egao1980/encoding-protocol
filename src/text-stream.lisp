@@ -65,9 +65,8 @@
 
 (defun %single-octet-encoding-p (encoding)
   "True when the Babel ENCODING takes one 8-bit unit per character."
-  (let ((e (babel-encodings:get-character-encoding encoding)))
-    (and (= 1 (babel-encodings:enc-max-units-per-char e))
-         (= 8 (babel-encodings:enc-code-unit-size e)))))
+  (multiple-value-bind (unit-size units) (%babel-encoding-shape encoding)
+    (and (= 1 units) (= 8 unit-size))))
 
 (defparameter *text-stream-charsets*
   '(:shift-jis :cp932 :euc-jp :gbk :gb2312 :gb18030 :big5 :euc-kr :cp949)
@@ -115,13 +114,7 @@
 (defun %text-stream-codec (name)
   "The %CHARSET-CODEC of the loaded charset NAME. The functions are looked up
    once: later LOAD-CHARSETS calls copy Babel's tables, not the functions."
-  (let* ((babel (%babel-name name))
-         (mapping (babel-encodings:lookup-mapping (%babel-string-vector-mappings) babel)))
-    (%make-charset-codec (babel-encodings:code-point-counter mapping)
-                         (babel-encodings:decoder mapping)
-                         (babel-encodings:encoder mapping)
-                         (babel-encodings:enc-max-units-per-char
-                          (babel-encodings:get-character-encoding babel)))))
+  (multiple-value-call #'%make-charset-codec (%babel-coders (%babel-name name))))
 
 ;;; The stream
 
@@ -280,30 +273,16 @@
    (values :BAD STOP), the ill-formed unit owning [0, STOP). Never signals:
    the verdict comes from the decoder's conditions, never from the value, so
    a real U+FFFD is a character."
-  (let ((bad nil))
-    (multiple-value-bind (count stop)
-        (handler-bind ((babel-encodings:character-decoding-error
-                         (lambda (e)
-                           (when (typep e 'babel-encodings:end-of-input-in-character)
-                             (return-from %ts-probe :cut))
-                           (let ((restart (find-restart 'use-value e)))
-                             (unless restart
-                               (return-from %ts-probe (values :bad n)))
-                             (setf bad t)
-                             (invoke-restart restart #xfffd)))))
-          ;; Replacement mode would hide the report (#89).
-          (let ((babel-encodings:*suppress-character-coding-errors* nil))
-            (funcall (%cc-counter codec) unit 0 n 1)))
-      (declare (ignore count))
-      (if bad
-          (values :bad stop)
-          (let* ((chars (%cc-chars codec))
-                 (end (funcall (%cc-decoder codec) unit 0 stop chars 0)))
-            (values :whole stop
-                    (if (= end 2)
-                        (%combine-surrogates (char-code (char chars 0))
-                                             (char-code (char chars 1)))
-                        (char-code (char chars 0)))))))))
+  (multiple-value-bind (stop cut bad) (%babel-count-code-points (%cc-counter codec) unit 0 n 1)
+    (cond (cut :cut)
+          (bad (values :bad stop))
+          (t (let* ((chars (%cc-chars codec))
+                    (end (funcall (%cc-decoder codec) unit 0 stop chars 0)))
+               (values :whole stop
+                       (if (= end 2)
+                           (%combine-surrogates (char-code (char chars 0))
+                                                (char-code (char chars 1)))
+                           (char-code (char chars 0)))))))))
 
 (defun %python-cjk-need (name unit n)
   "How many octets Python's CJK decoder for NAME wants before it judges the
@@ -642,10 +621,7 @@
         (let* ((codec (slot-value s 'codec))
                (chars (%cc-chars codec))
                (out (%cc-out codec))
-               (n (handler-case
-                      (let ((babel-encodings:*suppress-character-coding-errors* nil))
-                        (funcall (%cc-encoder codec) chars 0 (%ts-fill-chars chars code) out 0))
-                    (babel-encodings:character-encoding-error () nil))))
+               (n (%babel-encode-code-point (%cc-encoder codec) chars (%ts-fill-chars chars code) out)))
           (if n
               (dotimes (i n) (vector-push-extend (aref out i) scratch))
               (%ts-write-error s code))))))
