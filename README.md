@@ -372,8 +372,13 @@ socket. The core system does not need it.
   mac-roman, TIS-620, EBCDIC) and the multi-octet charsets Shift_JIS, CP932,
   EUC-JP, GBK, GB2312, GB18030, Big5, EUC-KR and CP949 (their charset systems
   load as for `decode`). An unknown name signals `encoding-unknown-encoding`.
-  A transfer encoding, stateful ISO-2022-JP and the BOM forms `:utf-16` /
-  `:utf-32` signal `encoding-error`.
+  A transfer encoding and stateful ISO-2022-JP signal `encoding-error`.
+- BOM forms `:utf-16` / `:utf-32` (0.22.0), as `decode` and `encode`: the
+  first character read takes a byte order mark there and reads in its order,
+  big-endian without one. The first character written comes after the BOM
+  `FF FE` (`FF FE 00 00`), then little-endian. Octets `read-byte` or
+  `write-byte` pass before it do not count; `read-byte` and `unread-char`
+  never return the BOM's octets.
 - Line ends: `:lf` passes octets through. `:crlf` writes `#\Newline` as CR LF,
   encoded in the charset (UTF-16LE: `0D 00 0A 00`), and reads CR LF, or a
   lone LF, as `#\Newline`. A lone CR reads as `#\Return`.

@@ -79,8 +79,8 @@
   "How a text stream codes the canonical, loaded encoding NAME: :SINGLE,
    :UTF-8, :CHARSET, :UTF-16 or :UTF-32; NIL when it cannot."
   (cond ((eq name :utf-8) :utf-8)
-        ((member name '(:utf-16le :utf-16be)) :utf-16)
-        ((member name '(:utf-32le :utf-32be)) :utf-32)
+        ((member name '(:utf-16 :utf-16le :utf-16be)) :utf-16)
+        ((member name '(:utf-32 :utf-32le :utf-32be)) :utf-32)
         ((member name *text-stream-charsets*) :charset)
         ((%single-octet-encoding-p name) :single)))
 
@@ -98,7 +98,7 @@
       (unless family
         (error 'encoding-error
                :message (format nil "text streams support single-octet charsets, :UTF-8, ~
-                                     :UTF-16LE/BE, :UTF-32LE/BE and ~{~S~^ ~}, not ~S"
+                                     :UTF-16(LE/BE), :UTF-32(LE/BE) and ~{~S~^ ~}, not ~S"
                                 *text-stream-charsets* name)))
       (values name family))))
 
@@ -136,7 +136,10 @@
    (encode :initarg :encode :initform nil)   ; single-octet: code → octet
    (decoder :initarg :decoder :initform nil) ; :UTF-8: a UTF-8-DECODER
    (codec :initarg :codec :initform nil)     ; :CHARSET: a %CHARSET-CODEC
-   (big-endian :initarg :big-endian :initform nil) ; :UTF-16 / :UTF-32 byte order
+   (big-endian :initarg :big-endian :initform nil) ; :UTF-16 / :UTF-32 read byte order
+   (write-big-endian :initarg :write-big-endian :initform nil) ; and write byte order
+   (bom-read :initarg :bom-read :initform nil) ; BOM form: the first character read looks for a BOM
+   (bom-write :initarg :bom-write :initform nil) ; BOM form: octets to write before the first character
    (unit :initarg :unit :initform (make-array 4 :element-type '(unsigned-byte 8)))
    (unit-end :initform 0)    ; UNIT [0, UNIT-END): octets of the unit %TS-STEP read
    (pushback :initform (make-array 8 :element-type '(unsigned-byte 8)
@@ -163,14 +166,20 @@
    both, as BINARY is.
 
    ENCODING: any name NORMALIZE-ENCODING takes, naming :UTF-8, :UTF-16LE,
-   :UTF-16BE, :UTF-32LE, :UTF-32BE, a single-octet charset (ASCII,
-   ISO-8859-x, cp125x, KOI8-x, cp437, cp866, mac-roman, TIS-620, …) or one
-   of the multi-octet charsets Shift_JIS, CP932, EUC-JP, GBK, GB2312,
-   GB18030, Big5, EUC-KR, CP949 (their charset systems load as for DECODE).
-   TEXT-STREAM-ENCODING returns the canonical keyword. An unknown name
-   signals ENCODING-UNKNOWN-ENCODING; a transfer encoding, stateful
-   ISO-2022-JP, the BOM forms :UTF-16 / :UTF-32 or another multibyte
-   encoding an ENCODING-ERROR.
+   :UTF-16BE, :UTF-32LE, :UTF-32BE, the BOM forms :UTF-16 and :UTF-32, a
+   single-octet charset (ASCII, ISO-8859-x, cp125x, KOI8-x, cp437, cp866,
+   mac-roman, TIS-620, …) or one of the multi-octet charsets Shift_JIS,
+   CP932, EUC-JP, GBK, GB2312, GB18030, Big5, EUC-KR, CP949 (their charset
+   systems load as for DECODE). TEXT-STREAM-ENCODING returns the canonical
+   keyword. An unknown name signals ENCODING-UNKNOWN-ENCODING; a transfer
+   encoding, stateful ISO-2022-JP or another multibyte encoding an
+   ENCODING-ERROR.
+
+   BOM forms, as DECODE and ENCODE: the first character read takes a byte
+   order mark there and reads in its order, big-endian without one. The
+   first character written comes after the BOM FF FE (FF FE 00 00), in
+   little-endian. Octets READ-BYTE or WRITE-BYTE pass before it do not
+   count; READ-BYTE and UNREAD-CHAR never return the BOM's octets.
 
    LINE-END: :LF (no translation) or :CRLF (#\\Newline is written as CR LF,
    both encoded in ENCODING; CR LF and a lone LF read as #\\Newline, a lone
@@ -218,7 +227,13 @@
                         :unit (make-array (max 8 (%cc-max codec)) ; 8: %PYTHON-CJK-NEED
                                           :element-type '(unsigned-byte 8)))))
                ((:utf-16 :utf-32)
-                (list :big-endian (and (member name '(:utf-16be :utf-32be)) t))))))))
+                (if (member name '(:utf-16 :utf-32))
+                    ;; BOM forms (#94): read order from a BOM, big-endian
+                    ;; without one (as DECODE); written as ENCODE writes them.
+                    (list :big-endian t :write-big-endian nil :bom-read t
+                          :bom-write (if (eq name :utf-16) '(#xff #xfe) '(#xff #xfe 0 0)))
+                    (let ((big (and (member name '(:utf-16be :utf-32be)) t)))
+                      (list :big-endian big :write-big-endian big)))))))))
 
 (defmethod stream-element-type ((s text-stream))
   'character)
@@ -406,9 +421,30 @@
           ((zerop unit-end) :eof)
           (t :cut))))
 
+(defun %ts-read-bom (s)
+  "BOM forms, before the first character: take a byte order mark and read in
+   its order; without one read big-endian and leave the octets, as DECODE."
+  (with-slots (family bom-read big-endian) s
+    (setf bom-read nil)
+    (let* ((size (if (eq family :utf-16) 2 4))
+           (octets (make-array size :element-type '(unsigned-byte 8) :fill-pointer 0)))
+      (loop repeat size
+            for octet = (%ts-octet s)
+            until (eq octet :eof)
+            do (vector-push octet octets))
+      (let ((got (coerce octets 'list)))
+        (cond ((equal got (if (= size 2) '(#xff #xfe) '(#xff #xfe 0 0)))
+               (setf big-endian nil))
+              ((equal got (if (= size 2) '(#xfe #xff) '(0 0 #xfe #xff)))
+               (setf big-endian t))
+              (t (setf big-endian t)
+                 (%ts-unread-octets s octets)))))))
+
 (defun %ts-step (s)
   "The next unit of a :CHARSET, :UTF-16 or :UTF-32 stream: (values :CHAR
    code), :BAD, :CUT or :EOF, its octets in UNIT [0, UNIT-END). Never signals."
+  (when (slot-value s 'bom-read)
+    (%ts-read-bom s))
   (ecase (slot-value s 'family)
     (:charset (%ts-charset-step s))
     (:utf-16 (%ts-utf-16-step s))
@@ -626,7 +662,7 @@
 (defun %ts-unicode-put (s code)
   "Append CODE as UTF-16 or UTF-32 in the stream's byte order to SCRATCH. A
    lone surrogate goes to %TS-WRITE-ERROR."
-  (with-slots (family big-endian scratch) s
+  (with-slots (family (big-endian write-big-endian) scratch) s
     (flet ((put (value size)
              (dotimes (i size)
                (vector-push-extend
@@ -682,11 +718,15 @@
   (setf (fill-pointer (slot-value s 'scratch)) 0))
 
 (defun %ts-emit (s)
-  "Hand SCRATCH to BINARY."
+  "Hand SCRATCH to BINARY, after the BOM of a BOM form's first character."
   (let ((scratch (slot-value s 'scratch))
         (binary (text-stream-underlying s)))
     (unwind-protect
-         (loop for octet across scratch do (write-byte octet binary))
+         (progn
+           (when (and (slot-value s 'bom-write) (plusp (fill-pointer scratch)))
+             (dolist (octet (shiftf (slot-value s 'bom-write) nil))
+               (write-byte octet binary)))
+           (loop for octet across scratch do (write-byte octet binary)))
       (setf (fill-pointer scratch) 0))))
 
 (defun %ts-check-high (s)
