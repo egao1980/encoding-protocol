@@ -135,39 +135,38 @@
       (error 'encoding-encode-error
              :message (format nil "capacity ~D would evict entries still in use" capacity)))
     (field-table-resize table capacity)
-    (encode-prefix-integer capacity 5 :flags #x20 :into (slot-value encoder 'instructions))
+    (%write-prefixed (slot-value encoder 'instructions) "001xxxxx" capacity) ; §4.3.1
     encoder))
 
 (defun %qpack-insert (encoder name value static-name dynamic-name huffman)
   "Queue an insert instruction and add the entry: its absolute index."
   (let ((out (slot-value encoder 'instructions))
         (table (%qpack-table encoder)))
-    (cond (static-name                  ; 11xxxxxx: name from the static table
-           (encode-prefix-integer static-name 6 :flags #xc0 :into out))
-          (dynamic-name                 ; 10xxxxxx: relative dynamic index
-           (encode-prefix-integer (- (field-table-inserted table) 1 dynamic-name) 6
-                                  :flags #x80 :into out))
-          (t                            ; 01Hxxxxx: literal name
-           (%write-field-string name out 6 #x40 huffman)))
-    (%write-field-string value out 8 0 huffman)
+    (cond (static-name                  ; §4.3.2 name reference, static
+           (%write-prefixed out "1Txxxxxx" static-name :t t))
+          (dynamic-name                 ; §4.3.2 relative dynamic index
+           (%write-prefixed out "1Txxxxxx" (- (field-table-inserted table) 1 dynamic-name)
+                            :t nil))
+          (t                            ; §4.3.3 literal name
+           (%write-prefixed-string out "01hxxxxx" name huffman)))
+    (%write-prefixed-string out "hxxxxxxx" value huffman)
     (field-table-insert table name value)))
 
 (defun %qpack-write-indexed (out absolute base)
   (if (< absolute base)
-      (encode-prefix-integer (- base 1 absolute) 6 :flags #x80 :into out) ; 10xxxxxx
-      (encode-prefix-integer (- absolute base) 4 :flags #x10 :into out))) ; 0001xxxx
+      (%write-prefixed out "1Txxxxxx" (- base 1 absolute) :t nil) ; §4.5.2 dynamic
+      (%write-prefixed out "0001xxxx" (- absolute base))))        ; §4.5.3 post-base
 
 (defun %qpack-write-literal (out name value never huffman &key static-name dynamic-name base)
-  (cond (static-name                    ; 01N1xxxx
-         (encode-prefix-integer static-name 4 :flags (logior #x50 (if never #x20 0)) :into out))
-        ((and dynamic-name (< dynamic-name base)) ; 01N0xxxx relative
-         (encode-prefix-integer (- base 1 dynamic-name) 4 :flags (logior #x40 (if never #x20 0))
-                                                          :into out))
-        (dynamic-name                   ; 0000Nxxx post-base
-         (encode-prefix-integer (- dynamic-name base) 3 :flags (if never #x08 0) :into out))
-        (t                              ; 001NHxxx literal name
-         (%write-field-string name out 4 (logior #x20 (if never #x10 0)) huffman)))
-  (%write-field-string value out 8 0 huffman))
+  (cond (static-name                    ; §4.5.4 name reference, static
+         (%write-prefixed out "01NTxxxx" static-name :n never :t t))
+        ((and dynamic-name (< dynamic-name base)) ; §4.5.4 relative
+         (%write-prefixed out "01NTxxxx" (- base 1 dynamic-name) :n never :t nil))
+        (dynamic-name                   ; §4.5.5 post-base name reference
+         (%write-prefixed out "0000Nxxx" (- dynamic-name base) :n never))
+        (t                              ; §4.5.6 literal name
+         (%write-prefixed-string out "001Nhxxx" name huffman :n never)))
+  (%write-prefixed-string out "hxxxxxxx" value huffman))
 
 (defun %qpack-blocking-p (encoder stream-id)
   (let ((known (qpack-encoder-known-received-count encoder)))
@@ -207,7 +206,7 @@
                 (static-name (gethash name +qpack-static-by-name+)))
             (block field
               (when (and static-exact (not never))
-                (encode-prefix-integer static-exact 6 :flags #xc0 :into body) ; 11xxxxxx
+                (%write-prefixed body "1Txxxxxx" static-exact :t t) ; 11xxxxxx
                 (return-from field))
               (multiple-value-bind (exact by-name) (field-table-find table name value :below limit)
                 (when (and exact (not never))
@@ -241,10 +240,10 @@
              (vector-push-extend 0 out))
             (t
              (let ((max-entries (floor (qpack-encoder-max-table-capacity encoder) 32)))
-               (encode-prefix-integer (1+ (mod required (* 2 max-entries))) 8 :into out))
+               (%write-prefixed out "xxxxxxxx" (1+ (mod required (* 2 max-entries)))))
              (if (>= base required)
-                 (encode-prefix-integer (- base required) 7 :into out)
-                 (encode-prefix-integer (- required base 1) 7 :flags #x80 :into out))
+                 (%write-prefixed out "Sxxxxxxx" (- base required) :s nil)
+                 (%write-prefixed out "Sxxxxxxx" (- required base 1) :s t))
              (let ((references (slot-value encoder 'references)))
                (dolist (absolute refs)
                  (incf (gethash absolute references 0))))
@@ -527,8 +526,7 @@
                                (push field fields)
                                (setf position next)))
                     (when (plusp required)
-                      (encode-prefix-integer stream-id 7 :flags #x80
-                                                         :into (slot-value decoder 'instructions))
+                      (%write-prefixed (slot-value decoder 'instructions) "1xxxxxxx" stream-id) ; §4.4.1
                       (with-slots (known-received-count) decoder
                         (setf known-received-count (max known-received-count required))))
                     (values (nreverse fields) nil)))))))
@@ -540,7 +538,7 @@
    Stream Cancellation (RFC 9204 §4.4.2)."
   (remhash stream-id (slot-value decoder 'blocked))
   (when (plusp (qpack-decoder-max-table-capacity decoder))
-    (encode-prefix-integer stream-id 6 :flags #x40 :into (slot-value decoder 'instructions)))
+    (%write-prefixed (slot-value decoder 'instructions) "01xxxxxx" stream-id)) ; §4.4.2
   decoder)
 
 (defun qpack-decoder-take-instructions (decoder)
@@ -550,6 +548,6 @@
   (with-slots (known-received-count instructions) decoder
     (let ((increment (- (qpack-decoder-insert-count decoder) known-received-count)))
       (when (plusp increment)
-        (encode-prefix-integer increment 6 :into instructions)
+        (%write-prefixed instructions "00xxxxxx" increment) ; §4.4.3
         (setf known-received-count (qpack-decoder-insert-count decoder))))
     (%take-octets instructions)))

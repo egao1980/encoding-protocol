@@ -1,5 +1,31 @@
 (in-package #:encoding-protocol/tests)
 
+(deftest-parametrize prefix-pattern-write-flags
+    ((pattern args flags width)
+     ;; #102: the write side reads the RFC bit patterns; RFC 7541 §6 and
+     ;; RFC 9204 §4.3-4.5 give these first-octet flags and prefix widths.
+     ("1xxxxxxx" '() #x80 7) ("01xxxxxx" '() #x40 6) ("001xxxxx" '() #x20 5)
+     ("000Nxxxx" '(:n t) #x10 4) ("000Nxxxx" '(:n nil) #x00 4)
+     ("hxxxxxxx" '() #x00 8) ("xxxxxxxx" '() #x00 8)
+     ("1Txxxxxx" '(:t t) #xc0 6) ("1Txxxxxx" '(:t nil) #x80 6)
+     ("01hxxxxx" '() #x40 6) ("00xxxxxx" '() #x00 6) ("0001xxxx" '() #x10 4)
+     ("01NTxxxx" '(:n t :t t) #x70 4) ("01NTxxxx" '(:n nil :t t) #x50 4)
+     ("01NTxxxx" '(:n t :t nil) #x60 4) ("01NTxxxx" '(:n nil :t nil) #x40 4)
+     ("0000Nxxx" '(:n t) #x08 3) ("001Nhxxx" '(:n t) #x30 4) ("001Nhxxx" '(:n nil) #x20 4)
+     ("Sxxxxxxx" '(:s t) #x80 7) ("Sxxxxxxx" '(:s nil) #x00 7))
+  (multiple-value-bind (form w) (encoding-protocol::%prefix-flags-form pattern args)
+    (ok (eql flags form) (format nil "~A ~S flags #x~2,'0X" pattern args flags))
+    (ok (eql width w))))
+
+(deftest prefix-pattern-write-checks
+  ;; A flag letter with no argument, or an argument with no letter, does not expand.
+  (ok (signals (encoding-protocol::%prefix-flags-form "01NTxxxx" '(:n t)) 'error))
+  (ok (signals (encoding-protocol::%prefix-flags-form "01xxxxxx" '(:n t)) 'error))
+  (ok (signals (macroexpand-1 '(encoding-protocol::%write-prefixed out "01hxxxxx" 1)) 'error))
+  (ok (signals (macroexpand-1 '(encoding-protocol::%write-prefixed-string out "01xxxxxx" s nil)) 'error))
+  (ok (equal '(encode-prefix-integer v 4 :flags (logior #x40 (if never #x20 0)) :into out)
+             (macroexpand-1 '(encoding-protocol::%write-prefixed out "01NTxxxx" v :n never :t nil)))))
+
 ;;; Prefixed integers, the HPACK Huffman code and HPACK (RFC 7541). Vectors:
 ;;; RFC 7541 Appendix C, and blocks from python-hyper hpack
 ;;; (tools/gen-header-fixtures.py).

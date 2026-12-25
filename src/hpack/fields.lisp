@@ -109,6 +109,49 @@
                    :source ,s :position ,i
                    :message (format nil "octet #x~2,'0X matches no representation" ,o)))))))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun %prefix-flags-form (pattern flag-args)
+    "(values FLAGS-FORM WIDTH HUFFMAN-P) for writing PATTERN (see
+     %PREFIX-PATTERN): the fixed bits, plus each flag letter's bit when its
+     argument in the plist FLAG-ARGS (:n never) is true. A letter with no
+     argument, or an argument with no letter, is an error at expansion."
+    (multiple-value-bind (fixed value flags width) (%prefix-pattern pattern)
+      (let* ((letters (loop for b in flags
+                            collect (intern (string (char pattern (- 7 b))) :keyword)))
+             (given (loop for (k) on flag-args by #'cddr collect k))
+             (constant (if (zerop fixed) 0 (ash value (- 8 fixed))))
+             (terms '()))
+        (unless (and (subsetp letters given) (subsetp given letters)
+                     (= (length given) (length letters)))
+          (error "prefix pattern ~S has flags ~S, given ~S" pattern letters given))
+        (loop for b in flags
+              for letter in letters
+              for arg = (getf flag-args letter)
+              do (cond ((eq arg t) (setf constant (logior constant (ash 1 b))))
+                       ((null arg))
+                       (t (push `(if ,arg ,(ash 1 b) 0) terms))))
+        (values (if terms `(logior ,constant ,@(nreverse terms)) constant)
+                width
+                (char= #\h (char pattern (- 8 width))))))))
+
+(defmacro %write-prefixed (out pattern value &rest flag-args)
+  "Append VALUE as the prefixed integer of the RFC bit PATTERN (\"01NTxxxx\",
+   as %PREFIX-CASE reads it) to OUT. FLAG-ARGS give each flag letter's bit:
+   (%write-prefixed out \"01NTxxxx\" index :n never :t t)."
+  (multiple-value-bind (flags width huffman-p) (%prefix-flags-form pattern flag-args)
+    (when huffman-p
+      (error "prefix pattern ~S is a string literal: use %WRITE-PREFIXED-STRING" pattern))
+    `(encode-prefix-integer ,value ,width :flags ,flags :into ,out)))
+
+(defmacro %write-prefixed-string (out pattern string huffman &rest flag-args)
+  "Append STRING as the string literal of the RFC bit PATTERN, whose prefix
+   starts with its Huffman bit h (\"001Nhxxx\"), to OUT. HUFFMAN and
+   FLAG-ARGS as for %WRITE-FIELD-STRING and %WRITE-PREFIXED."
+  (multiple-value-bind (flags width huffman-p) (%prefix-flags-form pattern flag-args)
+    (unless huffman-p
+      (error "prefix pattern ~S has no Huffman bit h: use %WRITE-PREFIXED" pattern))
+    `(%write-field-string ,string ,out ,width ,flags ,huffman)))
+
 (defun %read-field-string (octets start end prefix-bits max-length)
   "String literal at START: (values STRING NEXT). PREFIX-BITS counts the H
    flag. Running out of input signals ENCODING-TRUNCATED-INPUT; a length above
