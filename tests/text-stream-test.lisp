@@ -22,6 +22,9 @@
       (prog1 (aref (test-input s) (test-index s)) (incf (test-index s)))
       :eof))
 
+(defmethod trivial-gray-streams:stream-listen ((s octet-test-stream))
+  (< (test-index s) (length (test-input s))))
+
 (defmethod trivial-gray-streams:stream-write-byte ((s octet-test-stream) byte)
   (vector-push-extend byte (test-output s))
   byte)
@@ -143,6 +146,35 @@
     (ok (eql #\a (read-char s)))
     (ok (eql #\b (read-char-no-hang s)))
     (ok (eq :eof (read-char s nil :eof)))))
+
+;;; #96: a binary stream with nothing to read yet, as a silent pipe.
+(defclass silent-test-stream (octet-test-stream)
+  ((ready :initform 0 :accessor test-ready)))
+
+(defmethod trivial-gray-streams:stream-listen ((s silent-test-stream))
+  (< (test-index s) (test-ready s)))
+
+(defmethod trivial-gray-streams:stream-read-byte ((s silent-test-stream))
+  (if (< (test-index s) (test-ready s))
+      (call-next-method)
+      (error "READ-BYTE would block")))
+
+(deftest text-stream-read-char-no-hang
+  (let* ((binary (make-instance 'silent-test-stream
+                                :input (coerce (encode "a€b" :encoding :utf-8)
+                                               '(vector (unsigned-byte 8)))))
+         (s (make-text-stream binary :encoding :utf-8)))
+    (ok (null (listen s)) "nothing to read")
+    (ok (null (read-char-no-hang s)) "NIL, no read on BINARY")
+    (setf (test-ready binary) 4)
+    (ok (listen s))
+    (ok (eql #\a (read-char-no-hang s)))
+    (ok (eql (code-char #x20AC) (read-char-no-hang s)))
+    (ok (null (read-char-no-hang s)))
+    (unread-char (code-char #x20AC) s)
+    (ok (eql (code-char #x20AC) (read-char-no-hang s)) "pushback first")
+    (setf (test-ready binary) 5)
+    (ok (eql #\b (read-char-no-hang s)))))
 
 (deftest text-stream-utf-8
   (let* ((text (format nil "caf~C ~C ~C~%" (code-char #xE9) (code-char #x20AC)

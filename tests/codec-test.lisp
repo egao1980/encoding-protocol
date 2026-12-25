@@ -220,6 +220,69 @@
   (ok (equalp #() (expand-rle-runs '())))
   (ok (signals (encode #(1 300) :encoding :rle) 'encoding-encode-error)))
 
+(deftest not-octets-source-conditions
+  ;; #97: ENCODING-ENCODE-ERROR has no SOURCE slot; ABCL rejected the initarg.
+  (dolist (encoding '(:rle :base64 :base16 :quoted-printable))
+    (ok (signals (encode #(1 300) :encoding encoding) 'encoding-encode-error)
+        (format nil "~S encode" encoding)))
+  (let ((c (handler-case (decode #(1 300) :encoding :rle)
+             (encoding-decode-error (c) c))))
+    (ok (typep c 'encoding-decode-error))
+    (ok (equalp #(1 300) (encoding-decode-error-source c)))))
+
+(deftest encode-unicode-lone-surrogate
+  ;; #95: UTF-8/16/32 refuse a lone surrogate, as Python and MAKE-TEXT-STREAM.
+  (let ((lone (format nil "a~Cb" (code-char #xD800))))
+    (dolist (encoding '(:utf-8 :utf-16 :utf-16le :utf-16be :utf-32 :utf-32le :utf-32be))
+      (let ((c (handler-case (encode lone :encoding encoding)
+                 (encoding-transcode-error (c) c))))
+        (ok (typep c 'encoding-transcode-error) (format nil "~S refuses" encoding))
+        (ok (eq encoding (and (typep c 'encoding-transcode-error)
+                              (encoding-transcode-error-encoding c))))))
+    (ok (equalp #(97 0 98 0)
+                (handler-bind ((encoding-transcode-error #'continue))
+                  (encode lone :encoding :utf-16le)))
+        "CONTINUE drops it")
+    (ok (equalp #(97 0 #xFD #xFF 98 0)
+                (handler-bind ((encoding-transcode-error
+                                 (lambda (c) (use-value (string (code-char #xFFFD)) c))))
+                  (encode lone :encoding :utf-16le)))
+        "USE-VALUE encodes the replacement")
+    (ok (equalp #(0 0 0 97 0 0 0 98)
+                (handler-bind ((encoding-transcode-error #'continue))
+                  (encode (format nil "a~C~Cb" (code-char #xDC00) (code-char #xD800))
+                          :encoding :utf-32be)))
+        "each lone surrogate is one error"))
+  ;; A code point past U+FFFF still encodes.
+  (ok (equalp #(#x3D #xD8 0 #xDE) (encode (code-point-string #x1F600) :encoding :utf-16le)))
+  ;; Other charsets: the same restarts.
+  (ok (equalp #(97 63 98)
+              (handler-bind ((encoding-transcode-error (lambda (c) (use-value "?" c))))
+                (encode (format nil "a~Cb" (code-char #xE9)) :encoding :ascii)))))
+
+(deftest-parametrize decode-error-located
+    ((thunk position)
+     :ids ("leftover-bits" "trailing-digit" "length" "pad-count" "unexpected-pad"
+           "base32-trailing" "huffman-eos" "huffman-padding")
+     ;; #107: strict Base-N tail errors and Huffman locate themselves in
+     ;; their input.
+     ((lambda () (decode "QR==" :encoding :base64 :strict t)) 1)
+     ((lambda () (decode "QUJDA" :encoding :base64 :strict t :pad nil)) 4)
+     ((lambda () (decode "QQ=" :encoding :base64 :strict t)) 0)
+     ((lambda () (decode "QUJD====" :encoding :base64 :strict t)) 4)
+     ((lambda () (decode "QQ==" :encoding :base64 :strict t :pad nil)) 2)
+     ((lambda () (decode "MZXW6A" :encoding :base32 :strict t :pad nil)) 0)
+     ((lambda () (hpack-huffman-decode (octets #xff #xff #xff #xff))) 3)
+     ((lambda () (hpack-huffman-decode (octets #x1f #x00))) 1))
+  (let ((c (handler-case (progn (funcall thunk) nil)
+             (encoding-decode-error (c) c))))
+    (ok (typep c 'encoding-decode-error))
+    (when c
+      (let ((source (encoding-decode-error-source c))
+            (at (encoding-decode-error-position c)))
+        (ok source "has its source")
+        (ok (eql position at) (format nil "at ~D" position))))))
+
 (deftest quoted-printable
   (ok (string= "=3D" (encode #(61) :encoding :quoted-printable :columns nil)))
   (ok (equalp #(61) (decode "=3D" :encoding :quoted-printable)))

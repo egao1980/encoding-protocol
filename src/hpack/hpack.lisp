@@ -86,18 +86,16 @@
       (setf index nil))
     (multiple-value-bind (exact by-name) (%hpack-find table name value)
       (if (and exact (not (eq index :never)))
-          (encode-prefix-integer exact 7 :flags #x80 :into out)
-          (multiple-value-bind (flags bits)
-              (ecase index
-                ((t) (values #x40 6))       ; literal with incremental indexing
-                ((nil) (values #x00 4))     ; literal without indexing
-                (:never (values #x10 4)))   ; literal never indexed
-            (cond (by-name
-                   (encode-prefix-integer by-name bits :flags flags :into out))
-                  (t
-                   (vector-push-extend flags out)
-                   (%write-field-string name out 8 0 huffman)))
-            (%write-field-string value out 8 0 huffman)
+          (%write-prefixed out "1xxxxxxx" exact)              ; §6.1 Indexed
+          ;; Index 0: the name follows as a string literal.
+          (let ((name-index (or by-name 0)))
+            (if (eq index t)
+                (%write-prefixed out "01xxxxxx" name-index)   ; §6.2.1 incremental indexing
+                (%write-prefixed out "000Nxxxx" name-index    ; §6.2.2 without / §6.2.3 never
+                                 :n (eq index :never)))
+            (unless by-name
+              (%write-prefixed-string out "hxxxxxxx" name huffman))
+            (%write-prefixed-string out "hxxxxxxx" value huffman)
             (when (eq index t)
               (field-table-insert table name value)))))))
 
@@ -110,10 +108,10 @@
         (table (and backend (%hpack-table backend))))
     (when backend
       (with-slots (pending-min pending-final) backend
-        (when pending-min
-          (encode-prefix-integer pending-min 5 :flags #x20 :into out)
+        (when pending-min                 ; §6.3 Dynamic Table Size Update
+          (%write-prefixed out "001xxxxx" pending-min)
           (when (/= pending-min pending-final)
-            (encode-prefix-integer pending-final 5 :flags #x20 :into out))
+            (%write-prefixed out "001xxxxx" pending-final))
           (setf pending-min nil pending-final nil))))
     (dolist (field fields out)
       (%hpack-encode-field table field out
@@ -153,7 +151,7 @@
    for a size update. The table changes only once the representation is
    complete."
   (let ((table (%hpack-table backend)))
-    (%prefix-case ((aref octets start) :width bits)
+    (%prefix-case (octets start :width bits)
       ("1xxxxxxx" ()                    ; §6.1 Indexed Header Field
        (multiple-value-bind (index next) (decode-prefix-integer octets start bits :end end)
          (values (%hpack-entry table index) next)))

@@ -37,10 +37,75 @@
                (format nil "~S accepted" encoding))))
 
 (deftest text-stream-multibyte-refused
-  ;; Stateful ISO-2022-JP and the BOM forms :UTF-16 / :UTF-32 stay refused.
-  (dolist (encoding '(:iso-2022-jp :utf-16 :utf-32))
-    (ok (signals (make-text-stream (octet-stream) :encoding encoding) 'encoding-error)
-        (format nil "~S refused" encoding))))
+  ;; Stateful ISO-2022-JP stays refused (the BOM forms are taken since #94).
+  (ok (signals (make-text-stream (octet-stream) :encoding :iso-2022-jp) 'encoding-error)
+      ":ISO-2022-JP refused"))
+
+(deftest-parametrize text-stream-bom-read
+    ((encoding octets text)
+     :ids ("utf-16-le-bom" "utf-16-be-bom" "utf-16-no-bom" "utf-16-second-bom"
+           "utf-32-le-bom" "utf-32-be-bom" "utf-32-no-bom" "utf-16-empty")
+     (:utf-16 '(#xff #xfe #x61 0 #x3d #xd8 0 #xde) '("a" #x1F600))
+     (:utf-16 '(#xfe #xff 0 #x61) '("a"))
+     (:utf-16 '(0 #x61 0 #x62) '("ab"))
+     (:utf-16 '(#xff #xfe #xff #xfe #x61 0) '(#xFEFF "a"))
+     (:utf-32 '(#xff #xfe 0 0 #x61 0 0 0) '("a"))
+     (:utf-32 '(0 0 #xfe #xff 0 0 0 #x61) '("a"))
+     (:utf-32 '(0 0 0 #x61) '("a"))
+     (:utf-16 '() '()))
+  ;; #94: a leading BOM picks the order and is not read; big-endian without
+  ;; one, as DECODE.
+  (let ((expected (apply #'concatenate 'string
+                         (mapcar (lambda (x) (if (stringp x) x (code-point-string x))) text)))
+        (bytes (apply #'octets octets)))
+    (ok (string= expected (read-all-chars (stream-over bytes :encoding encoding :line-end :lf))))
+    (ok (string= expected (decode bytes :encoding encoding)) "as DECODE")))
+
+(deftest text-stream-bom-octets
+  ;; READ-BYTE and UNREAD-CHAR never see the BOM; TEXT-STREAM-ENCODING keeps
+  ;; the BOM form.
+  (let ((s (stream-over (octets #xff #xfe #x61 0 #x62 0) :encoding "UTF-16" :line-end :lf)))
+    (ok (eq :utf-16 (text-stream-encoding s)))
+    (ok (char= #\a (read-char s)))
+    (unread-char #\a s)
+    (ok (eql #x61 (read-byte s)) "the unread character's first octet")
+    (ok (eql 0 (read-byte s)))
+    (ok (char= #\b (read-char s))))
+  ;; Octets read before the first character do not count.
+  (let ((s (stream-over (octets 7 #xfe #xff 0 #x61) :encoding :utf-16 :line-end :lf)))
+    (ok (eql 7 (read-byte s)))
+    (ok (string= "a" (read-all-chars s))))
+  ;; One octet: input ends inside a character.
+  (ok (signals (read-char (stream-over (octets #xff) :encoding :utf-16 :line-end :lf))
+               'encoding-transcode-error)))
+
+(deftest text-stream-bom-write
+  ;; #94: the BOM before the first character, then little-endian, as ENCODE.
+  (dolist (encoding '(:utf-16 :utf-32))
+    (let* ((binary (octet-stream))
+           (s (make-text-stream binary :encoding encoding :line-end :crlf)))
+      (write-byte 7 s)
+      (write-string (format nil "a~%") s)
+      (write-char #\b s)
+      (finish-output s)
+      (ok (equal (cons 7 (coerce (encode (format nil "a~C~Cb" #\Return #\Newline)
+                                         :encoding encoding)
+                                 'list))
+                 (written binary))
+          (format nil "~S: BOM once, after the octet written first" encoding))))
+  ;; A write call that fails writes no BOM; the next one does.
+  (let* ((binary (octet-stream))
+         (s (make-text-stream binary :encoding :utf-16 :line-end :lf)))
+    (ok (signals (write-char (code-char #xD800) s) 'encoding-transcode-error))
+    (ok (null (written binary)))
+    (write-char #\a s)
+    (ok (equal '(#xff #xfe #x61 0) (written binary))))
+  ;; Read and write orders are separate on a bidirectional stream.
+  (let* ((binary (octet-stream 0 #x61))
+         (s (make-text-stream binary :encoding :utf-16 :line-end :lf)))
+    (ok (char= #\a (read-char s)))
+    (write-char #\b s)
+    (ok (equal '(#xff #xfe #x62 0) (written binary)))))
 
 (deftest text-stream-multibyte-read
   (loop for (encoding . sample) in *multibyte-samples*
@@ -66,9 +131,13 @@
     (ok (char= #\日 (read-char s)))
     (ok (eql 97 (read-byte s)))
     (ok (eql 0 (read-byte s))))
-  (let ((s (stream-over (encode (string (code-char #x1F600)) :encoding :utf-16be)
-                        :encoding :utf-16be :line-end :lf)))
-    (ok (eql #x1F600 (char-code (read-char s))))
+  ;; CODE-POINT-STRING: one character, or a surrogate pair where
+  ;; CHAR-CODE-LIMIT is #x10000 (ABCL, #98).
+  (let* ((text (code-point-string #x1F600))
+         (s (stream-over (encode text :encoding :utf-16be)
+                         :encoding :utf-16be :line-end :lf))
+         (read (coerce (loop repeat (length text) collect (read-char s)) 'string)))
+    (ok (equal '(#x1F600) (string-code-points read)))
     (ok (eq :eof (read-byte s nil :eof)))))
 
 (deftest text-stream-multibyte-unread
@@ -106,6 +175,29 @@
                        (read-all-chars (stream-over bytes :encoding encoding :line-end :lf))))
             (format nil "~S ~S reads ~S" encoding bytes expected))
         (ok (eql 1 errors) (format nil "~S ~S: one error" encoding bytes))))))
+
+(deftest-parametrize text-stream-multibyte-replace-split
+    ((codec)
+     ("shift_jis") ("cp932") ("euc_jp") ("gbk") ("gb2312") ("gb18030")
+     ("big5") ("euc_kr") ("cp949"))
+  ;; #93: errors split as Python's errors="replace" splits them: a bad unit
+  ;; owns its lead octet; input ending inside a sequence Python waits for is
+  ;; one error. Expected values: fixtures/cjk-replace.sexp.
+  (let ((rows (fixture-entry "cjk-replace" codec))
+        (encoding (normalize-encoding codec))
+        (wrong '()))
+    (dolist (row rows)
+      (destructuring-bind (octets &rest expected) row
+        (let ((got (handler-bind ((encoding-transcode-error
+                                    (lambda (e) (use-value (code-char #xFFFD) e))))
+                     (string-code-points
+                      (read-all-chars (stream-over (apply #'octets octets)
+                                                   :encoding encoding :line-end :lf))))))
+          (unless (equal got expected)
+            (push (list octets expected got) wrong)))))
+    (ok (null wrong)
+        (format nil "~A: ~D of ~D agree~@[, first ~S~]" codec
+                (- (length rows) (length wrong)) (length rows) (car (last wrong))))))
 
 (deftest text-stream-multibyte-continue-skips
   (ok (string= "a b"

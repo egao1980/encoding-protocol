@@ -25,51 +25,39 @@
 
 (defun %decoder-tail (octets encoding start end)
   "Ask the charset's own decoder, through its Babel code-point counter: it
-   reports a cut as END-OF-INPUT-IN-CHARACTER and goes on at END. Ill-formed
-   octets before it are stepped over (USE-VALUE), so the last report decides."
-  (let ((octets (if (typep octets '%octets) octets (coerce octets '%octets)))
-        (counter (babel-encodings:code-point-counter
-                  (babel-encodings:lookup-mapping (%babel-string-vector-mappings)
-                                                  (%babel-name encoding))))
-        (cut nil))
-    (handler-bind ((babel-encodings:character-decoding-error
-                     (lambda (e)
-                       (setf cut (and (typep e 'babel-encodings:end-of-input-in-character)
-                                      (babel-encodings:character-coding-error-position e)))
-                       (let ((restart (find-restart 'use-value e)))
-                         (when restart (invoke-restart restart #xfffd))))))
-      (let ((babel-encodings:*suppress-character-coding-errors* nil))
-        ;; Replacement mode would hide the report (#89).
-        (funcall counter octets start end 0)))
-    (if cut (- end cut) 0)))
+   reports a cut and goes on at END. Ill-formed octets before it are stepped
+   over, so the last report decides."
+  (let ((octets (if (typep octets '%octets) octets (coerce octets '%octets))))
+    (multiple-value-bind (stop cut)
+        (%babel-count-code-points (%babel-coders (%babel-name encoding)) octets start end 0)
+      (declare (ignore stop))
+      (if cut (- end cut) 0))))
 
 (defun %text-tail (octets encoding start end)
   "Tail length of OCTETS [START, END) in the text charset ENCODING, from
    Babel's own description of it (code unit size, units per character)."
   (declare (fixnum start end))
-  (let* ((name (%babel-name encoding))
-         (enc (babel-encodings:get-character-encoding name))
-         (unit (babel-encodings:enc-code-unit-size enc))
-         (units (babel-encodings:enc-max-units-per-char enc)))
-    (cond ((member name '(:utf-8 :utf-8b))
-           (utf-8-incomplete-tail-length octets :start start :end end))
-          ((= unit 32) (mod (- end start) 4))
-          ((and (= unit 16) (= units 1)) (mod (- end start) 2))
-          ((= unit 16)
-           (%utf-16-tail octets start end
-                         (case name
-                           (:utf-16le nil)
-                           (:utf-16be t)
-                           ;; :UTF-16: a BOM says LE, else BE (as Babel decodes).
-                           (t (not (and (< (1+ start) end)
-                                        (= (aref octets start) #xff)
-                                        (= (aref octets (1+ start)) #xfe)))))))
-          ((= units 1) 0)
-          ((member name *private-babel-encodings*)
-           (%decoder-tail octets encoding start end))
-          ;; Babel's own multibyte charsets: our names resolve to the
-          ;; library's charsets, so these are not reached.
-          (t 0))))
+  (let ((name (%babel-name encoding)))
+    (multiple-value-bind (unit units) (%babel-encoding-shape name)
+      (cond ((member name '(:utf-8 :utf-8b))
+             (utf-8-incomplete-tail-length octets :start start :end end))
+            ((= unit 32) (mod (- end start) 4))
+            ((and (= unit 16) (= units 1)) (mod (- end start) 2))
+            ((= unit 16)
+             (%utf-16-tail octets start end
+                           (case name
+                             (:utf-16le nil)
+                             (:utf-16be t)
+                             ;; :UTF-16: a BOM says LE, else BE (as Babel decodes).
+                             (t (not (and (< (1+ start) end)
+                                          (= (aref octets start) #xff)
+                                          (= (aref octets (1+ start)) #xfe)))))))
+            ((= units 1) 0)
+            ((member name *private-babel-encodings*)
+             (%decoder-tail octets encoding start end))
+            ;; Babel's own multibyte charsets: our names resolve to the
+            ;; library's charsets, so these are not reached.
+            (t 0)))))
 
 (defun incomplete-tail-length (octets &key encoding (start 0) end)
   "How many octets at the end of OCTETS [START, END) begin a well-formed

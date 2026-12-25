@@ -62,6 +62,58 @@
   "The concrete mappings Babel's string functions use."
   babel::*string-vector-mappings*)
 
+;;; Driving a charset's own coders (#105): lookup, report mode, stepping over
+;;; bad input. Exported Babel names, but how they are driven lives here.
+
+(defun %babel-encoding-shape (babel-name)
+  "(values CODE-UNIT-SIZE MAX-UNITS-PER-CHAR) of the Babel encoding BABEL-NAME."
+  (let ((encoding (babel-encodings:get-character-encoding babel-name)))
+    (values (babel-encodings:enc-code-unit-size encoding)
+            (babel-encodings:enc-max-units-per-char encoding))))
+
+(defun %babel-coders (babel-name)
+  "(values COUNTER DECODER ENCODER MAX-UNITS) of the Babel encoding BABEL-NAME,
+   for octet vectors and strings: its code-point counter, decoder and encoder
+   functions and the octets of its longest character."
+  (let ((mapping (babel-encodings:lookup-mapping (%babel-string-vector-mappings) babel-name)))
+    (values (babel-encodings:code-point-counter mapping)
+            (babel-encodings:decoder mapping)
+            (babel-encodings:encoder mapping)
+            (nth-value 1 (%babel-encoding-shape babel-name)))))
+
+(defun %babel-count-code-points (counter octets start end max)
+  "Run the code-point COUNTER over OCTETS [START, END), at most MAX code
+   points (0: no limit), in report mode (replacement mode would hide the
+   reports, #89), stepping over each ill-formed unit. Never signals.
+   → (values STOP CUT BAD): where counting stopped; the position of a
+   character END cuts short when that was the last report, else NIL; true
+   when an ill-formed unit was seen. A report without a USE-VALUE restart
+   stops at END, BAD true."
+  (let ((cut nil) (bad nil))
+    (multiple-value-bind (count stop)
+        (handler-bind ((babel-encodings:character-decoding-error
+                         (lambda (e)
+                           (if (typep e 'babel-encodings:end-of-input-in-character)
+                               (setf cut (babel-encodings:character-coding-error-position e))
+                               (setf cut nil bad t))
+                           (let ((restart (find-restart 'use-value e)))
+                             (if restart
+                                 (invoke-restart restart #xfffd)
+                                 (return-from %babel-count-code-points
+                                   (values end cut (or bad (null cut)))))))))
+          (let ((babel-encodings:*suppress-character-coding-errors* nil))
+            (funcall counter octets start end max)))
+      (declare (ignore count))
+      (values stop cut bad))))
+
+(defun %babel-encode-code-point (encoder chars n out)
+  "Encode CHARS [0, N), one code point, with ENCODER into OUT from 0, in
+   report mode. → the octet count, or NIL when the charset cannot hold it."
+  (handler-case
+      (let ((babel-encodings:*suppress-character-coding-errors* nil))
+        (funcall encoder chars 0 n out 0))
+    (babel-encodings:character-encoding-error () nil)))
+
 #+sbcl
 (defun %babel-simple-base-string-vector-mappings ()
   "The concrete mappings Babel's string functions use for SIMPLE-BASE-STRING (SBCL)."
