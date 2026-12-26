@@ -42,6 +42,8 @@
              :documentation "The canonical encoding keyword.")
    (family :initarg :family)                 ; :SINGLE :UTF-8 :CHARSET :UTF-16 :UTF-32
    (crlf-p :initarg :crlf-p :initform nil)
+   (replacement :initarg :replacement :initform :error) ; read: a character, NIL (drop) or :ERROR
+   (write-replacement :initarg :write-replacement :initform :error) ; written: the same
    (decode :initarg :decode :initform nil)   ; single-octet: octet → character | NIL
    (encode :initarg :encode :initform nil)   ; single-octet: code → octet
    (decoder :initarg :decoder :initform nil) ; :UTF-8: a UTF-8-DECODER
@@ -73,7 +75,17 @@
 (define-condition text-stream-transcode-error (encoding-transcode-error stream-error) ()
   (:documentation "A transcode error of a text stream: STREAM-ERROR-STREAM is that stream."))
 
-(defun make-text-stream (binary &key encoding line-end)
+(defun %ts-write-replacement (replacement encoding)
+  "REPLACEMENT for output in ENCODING, or :ERROR when ENCODING cannot hold it."
+  (if (and (characterp replacement)
+           (or (<= #xD800 (char-code replacement) #xDFFF)
+               (handler-case (progn (encode-to-octets (string replacement) :encoding encoding)
+                               nil)
+                 (encoding-transcode-error () t))))
+      :error
+      replacement))
+
+(defun make-text-stream (binary &key encoding line-end (replacement nil replacement-p))
   "A TEXT-STREAM reading and writing characters in ENCODING over BINARY, a
    stream of (UNSIGNED-BYTE 8). It is an input stream, an output stream or
    both, as BINARY is.
@@ -112,6 +124,11 @@
    of its octets reach BINARY; on hosts whose strings hold UTF-16, a lone
    high surrogate is reported at the latest by FINISH-OUTPUT.
 
+   REPLACEMENT, when given, takes the place of those errors: a character is
+   read for each bad unit, as DECODE does, and written for each character
+   ENCODING cannot hold; NIL drops both. Writing stays strict when ENCODING
+   cannot hold REPLACEMENT either.
+
    READ-CHAR takes exactly the octets of one character; READ-BYTE then gets
    the next octet. After UNREAD-CHAR, READ-BYTE returns the first octet of
    the unread character. An ill-formed multi-octet unit may be reported only
@@ -127,6 +144,7 @@
   (unless line-end
     (setf line-end (stack-locale:locale-parameter :line-end)))
   (check-type line-end (member :lf :crlf))
+  (check-type replacement (or null character))
   (multiple-value-bind (name family) (%text-stream-encoding encoding)
     (let ((in (input-stream-p binary))
           (out (output-stream-p binary)))
@@ -137,6 +155,10 @@
                    (in '%text-input-stream)
                    (t '%text-output-stream))
              :underlying binary :encoding name :family family :crlf-p (eq line-end :crlf)
+             :replacement (if replacement-p replacement :error)
+             :write-replacement (if (and replacement-p out)
+                                    (%ts-write-replacement replacement name)
+                                    :error)
              (ecase family
                (:utf-8 (list :decoder (make-utf-8-decoder)))
                (:single
@@ -174,26 +196,32 @@
           do (vector-push-extend (aref octets i) pushback))))
 
 (defun %ts-read-error (s octets problem)
-  "Signal ENCODING-TRANSCODE-ERROR for OCTETS, already consumed. Restarts:
-   USE-VALUE (a character to return in their place) and CONTINUE (skip them
-   and read the next character). → what STREAM-READ-CHAR returns."
-  (let ((encoding (text-stream-encoding s)))
-    (restart-case
-        (error 'text-stream-transcode-error
-               :stream s
-               :encoding encoding
-               :message (format nil "~A: ~{~2,'0X~^ ~}" problem (coerce octets 'list)))
-      (use-value (char)
-        :report "Return a character in place of these octets."
-        :interactive (lambda ()
-                       (format *query-io* "Character: ")
-                       (force-output *query-io*)
-                       (list (read-char *query-io*)))
-        (check-type char character)
-        char)
-      (continue ()
-        :report "Skip these octets and read the next character."
-        (trivial-gray-streams:stream-read-char s)))))
+  "What stands for OCTETS, already consumed, that do not decode: the stream's
+   replacement character, or :SKIP for NIL. Without a replacement signal
+   ENCODING-TRANSCODE-ERROR, with restarts USE-VALUE (a character to return
+   in their place) and CONTINUE (skip them and read the next character)."
+  (let ((encoding (text-stream-encoding s))
+        (replacement (slot-value s 'replacement)))
+    (case replacement
+      ((nil) :skip)
+      (:error
+       (restart-case
+           (error 'text-stream-transcode-error
+                  :stream s
+                  :encoding encoding
+                  :message (format nil "~A: ~{~2,'0X~^ ~}" problem (coerce octets 'list)))
+         (use-value (char)
+           :report "Return a character in place of these octets."
+           :interactive (lambda ()
+                          (format *query-io* "Character: ")
+                          (force-output *query-io*)
+                          (list (read-char *query-io*)))
+           (check-type char character)
+           char)
+         (continue ()
+           :report "Skip these octets and read the next character."
+           :skip)))
+      (t replacement))))
 
 (defun %ts-charset-step (s)
   "One unit of a multi-octet charset (%CHARSET-STEP): (values :CHAR code),
@@ -379,12 +407,13 @@
               (t (%ts-unread-unit s)
                  #\Return)))))
 
-(defmethod trivial-gray-streams:stream-read-char ((s %text-input-stream))
+(defun %ts-read-char (s)
+  "The next character, :EOF, or :SKIP when dropped octets stood there."
   (with-slots (low pair crlf-p) s
     (if low
         (prog1 low (setf low nil))
         (let ((code (%ts-read-code s)))
-          (cond ((or (characterp code) (eq code :eof)) code)
+          (cond ((or (characterp code) (member code '(:eof :skip))) code)
                 ((and crlf-p (= code 13)) (%ts-after-cr s))
                 ((and +utf-16-strings+ (>= code #x10000))
                  (let ((units '()))
@@ -393,6 +422,11 @@
                          pair t)
                    (code-char (second units))))
                 (t (code-char code)))))))
+
+(defmethod trivial-gray-streams:stream-read-char ((s %text-input-stream))
+  (loop for char = (%ts-read-char s)
+        unless (eq char :skip)
+          return char))
 
 (defmethod trivial-gray-streams:stream-unread-char ((s %text-input-stream) char)
   "Puts back the octets of the last character read, so READ-BYTE then returns
@@ -425,9 +459,12 @@
 
 (defmethod trivial-gray-streams:stream-read-char-no-hang ((s %text-input-stream))
   ;; #96: the default method reads, and blocks on a silent pipe. LISTEN on
-  ;; BINARY decides; a character cut short may still wait for its octets.
-  (when (trivial-gray-streams:stream-listen s)
-    (trivial-gray-streams:stream-read-char s)))
+  ;; BINARY decides, again after dropped octets; a character cut short may
+  ;; still wait for its octets.
+  (loop while (trivial-gray-streams:stream-listen s)
+        do (let ((char (%ts-read-char s)))
+             (unless (eq char :skip)
+               (return char)))))
 
 (defmethod trivial-gray-streams:stream-clear-input ((s %text-input-stream))
   (with-slots (low pair last pushback decoder) s
@@ -456,26 +493,35 @@
 ;;; Output
 
 (defun %ts-write-error (s code)
-  "Signal ENCODING-TRANSCODE-ERROR for the code point CODE. Restarts:
-   USE-VALUE (a string to encode in its place) and CONTINUE (drop it)."
+  "Write the stream's replacement for the code point CODE, which ENCODING
+   cannot hold (NIL: nothing). Without a replacement signal
+   ENCODING-TRANSCODE-ERROR, with restarts USE-VALUE (a string to encode in
+   its place) and CONTINUE (drop it)."
   (let ((encoding (text-stream-encoding s))
-        (char (and (< code char-code-limit) (code-char code))))
-    (restart-case
-        (error 'text-stream-transcode-error
-               :stream s
-               :encoding encoding
-               :message (format nil "cannot encode ~@['~C' ~](U+~4,'0X) in ~S"
-                                char code encoding))
-      (use-value (string)
-        :report "Encode another string in its place."
-        :interactive (lambda ()
-                       (format *query-io* "String: ")
-                       (force-output *query-io*)
-                       (list (read-line *query-io*)))
-        (loop for c across (string string) do (%ts-encode-char s c)))
-      (continue ()
-        :report "Drop this character."
-        nil))))
+        (char (and (< code char-code-limit) (code-char code)))
+        (replacement (slot-value s 'write-replacement)))
+    (case replacement
+      ((nil) nil)
+      (:error
+       (restart-case
+           (error 'text-stream-transcode-error
+                  :stream s
+                  :encoding encoding
+                  :message (format nil "cannot encode ~@['~C' ~](U+~4,'0X) in ~S"
+                                   char code encoding))
+         (use-value (string)
+           :report "Encode another string in its place."
+           :interactive (lambda ()
+                          (format *query-io* "String: ")
+                          (force-output *query-io*)
+                          (list (read-line *query-io*)))
+           (loop for c across (string string) do (%ts-encode-char s c)))
+         (continue ()
+           :report "Drop this character."
+           nil)))
+      ;; The caller counts the column of the character written.
+      (#\Newline (%ts-encode-char s replacement))
+      (t (%ts-encode-code s (char-code replacement))))))
 
 (defun %ts-charset-put (s code)
   "Append the octets of CODE in the stream's multi-octet charset to SCRATCH,

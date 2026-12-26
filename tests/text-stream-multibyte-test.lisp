@@ -30,6 +30,15 @@
           until (eq c :eof)
           do (write-char c out))))
 
+(defun lcg-state (n)
+  "State of LCG: a list holding N."
+  (list n))
+
+(defun lcg (state limit)
+  "The next pseudo-random integer below LIMIT, the same on every Lisp."
+  (setf (first state) (mod (+ (* 1103515245 (first state)) 12345) (expt 2 31)))
+  (mod (ash (first state) -8) limit))
+
 (deftest text-stream-multibyte-accepted
   (loop for (encoding . nil) in *multibyte-samples*
         do (ok (eq (normalize-encoding encoding)
@@ -206,6 +215,27 @@
                (handler-bind ((encoding-transcode-error #'continue))
                  (read-all-chars (stream-over '(#x61 #x81 #x20 #x62)
                                               :encoding :shift_jis :line-end :lf))))))
+
+;;; #119: :REPLACEMENT.
+
+(deftest-parametrize text-stream-replacement-reads-as-decode
+    ((encoding)
+     (:utf-8) (:utf-16) (:utf-16le) (:utf-16be) (:utf-32) (:utf-32le) (:utf-32be)
+     (:ascii) (:windows-1252) (:shift_jis) (:cp932) (:euc-jp) (:gbk) (:gb2312)
+     (:gb18030) (:big5) (:euc-kr) (:cp949))
+  (let ((state (lcg-state 119))
+        (wrong '()))
+    (dotimes (i 200)
+      (let ((octets (apply #'octets (loop repeat (lcg state 12) collect (lcg state 256)))))
+        (dolist (replacement (list #\? (code-char #xFFFD) nil))
+          (let ((got (read-all-chars (stream-over octets :encoding encoding :line-end :lf
+                                                         :replacement replacement)))
+                (expected (decode octets :encoding encoding :replacement replacement)))
+            (unless (string= got expected)
+              (push (list octets replacement expected got) wrong))))))
+    (ok (null wrong)
+        (format nil "~A: ~D of 600 agree with DECODE~@[, first ~S~]" encoding
+                (- 600 (length wrong)) (car (last wrong))))))
 
 (deftest text-stream-multibyte-unencodable
   ;; A character the charset cannot hold signals from the write call, before

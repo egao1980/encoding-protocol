@@ -375,7 +375,7 @@ socket. The core system does not need it.
   (read-line s))                      ; CR LF ends the line
 ```
 
-- `(make-text-stream binary &key encoding line-end)`. The result is an input
+- `(make-text-stream binary &key encoding line-end replacement)`. The result is an input
   stream, an output stream or both, as BINARY is. `text-stream-underlying` is
   BINARY, `text-stream-encoding` the canonical keyword.
 - Defaults come from the current locale (0.23.0; before: `:utf-8`, `:lf`).
@@ -424,6 +424,15 @@ socket. The core system does not need it.
   Restarts: `use-value` (a character to read, or a string to write, in its
   place) and `continue` (skip it). A write error comes from the write call
   itself, before any octet of that call reaches BINARY.
+- `:replacement` (0.26.0): a character read in place of each bad unit, as
+  `decode` does, and written for each character the encoding cannot hold. NIL
+  drops both. Left out, errors are signalled as above. Writing stays strict
+  when the encoding cannot hold the replacement either.
+
+  ```lisp
+  (read-line (make-text-stream pipe :encoding :utf-8 :replacement #\?)) ; 61 FF 62 → "a?b"
+  ```
+
 - `finish-output` and `force-output` reach BINARY. `close` finishes the output
   and closes BINARY with the same `:abort`.
 
