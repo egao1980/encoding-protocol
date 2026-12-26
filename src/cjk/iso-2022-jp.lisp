@@ -109,7 +109,9 @@
                     (if code
                         (funcall emit code (incf i 2))
                         (funcall emit (%decode-failure (vector c trail) name buffer i)
-                                 (incf i))))))))))
+                                 ;; Both octets are the error, but an ESC still
+                                 ;; switches mode (WHATWG; Python loses it).
+                                 (incf i (if (= trail #x1b) 1 2)))))))))))
 
 (defun %iso-2022-jp-encode (charset get start end buffer emit char-done)
   (declare (function get emit) (fixnum start end))

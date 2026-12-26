@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.23.0"
+  :version "0.24.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -27,7 +27,8 @@
                (:file "charset-engine")
                (:file "single-byte-tables")
                (:file "single-byte-charsets")
-               (:file "incomplete"))
+               (:file "incomplete")
+               (:file "replace"))
   :in-order-to ((test-op (test-op "encoding-protocol/tests"))))
 
 ;;; Charsets Babel lacks, one system each. ENCODE / DECODE / NORMALIZE-ENCODING
@@ -142,13 +143,15 @@
                (:file "incomplete-test")
                (:file "bounds-test")
                (:file "locale-default-test")
+               (:file "replace-test")
                (:file "text-stream-multibyte-test")
                (:static-file "fixtures/single-byte.sexp")
                (:static-file "fixtures/multibyte.sexp")
                (:static-file "fixtures/utf-8-replace.sexp")
                (:static-file "fixtures/base16.sexp")
                (:static-file "fixtures/quoted-printable.sexp")
-               (:static-file "fixtures/strict-cjk.sexp"))
+               (:static-file "fixtures/strict-cjk.sexp")
+               (:static-file "fixtures/replace.sexp"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

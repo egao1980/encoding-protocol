@@ -504,23 +504,33 @@
      (coerce (hpack-huffman-decode (%source-octets source :decode))
              '%octets))))
 
-(defgeneric decode (source &key encoding pad strict)
+(defgeneric decode (source &key encoding pad strict replacement)
   (:documentation
    "Decode SOURCE.
     :text family (:utf-8 default): octets → string (string source is identity).
     :UTF-8 with :STRICT T uses DECODE-UTF-8-STRICT (no overlong forms or surrogates).
+    REPLACEMENT, a character, stands for each ill-formed unit of a :text source,
+    split as Python's errors=\"replace\" splits it; NIL drops the unit. Left out,
+    ill-formed input signals ENCODING-TRANSCODE-ERROR. With another family it
+    signals ENCODING-ERROR.
     RFC 4648 / QP / RLE / :HPACK-HUFFMAN: → octets.
     :HTML / :HTML-ATTRIBUTE: a string (or UTF-8 octets, or a character stream)
     → string with its character references decoded (DECODE-HTML)."))
 
-(defmethod decode (source &key (encoding nil) (pad t pad-p) (strict nil strict-p))
-  (let ((enc (%resolved-encoding encoding)))
-    (case (%encoding-family enc)
+(defmethod decode (source &key (encoding nil) (pad t pad-p) (strict nil strict-p)
+                            (replacement nil replacement-p))
+  (let* ((enc (%resolved-encoding encoding))
+         (family (%encoding-family enc)))
+    (when (and replacement-p (not (eq family :text)))
+      (error 'encoding-error
+             :message (format nil "~S is not a text encoding: no :REPLACEMENT character" enc)))
+    (case family
       (:text
-       (if (and (eq enc :utf-8) (%effective-strict strict strict-p)
-                (vectorp source) (not (stringp source)))
-           (decode-utf-8-strict source)
-           (%decode-text source enc)))
+       (cond (replacement-p (%decode-replacing source enc replacement))
+             ((and (eq enc :utf-8) (%effective-strict strict strict-p)
+                   (vectorp source) (not (stringp source)))
+              (decode-utf-8-strict source))
+             (t (%decode-text source enc))))
       (:html
        (decode-html (%source-string source :octets-as :utf-8) :attribute (eq enc :html-attribute)))
       (t (%decode-transfer source enc pad pad-p strict strict-p)))))
@@ -534,13 +544,15 @@
         encoded)))
 
 (defun decode-octets (octets &key encoding (pad t pad-p) (strict nil strict-p)
-                               (incomplete :error))
-  "DECODE with ENCODING, PAD, STRICT. INCOMPLETE :ERROR (default) signals on a
-   character END cuts short; :DROP decodes without that tail and returns
-   (values string dropped-octets), see INCOMPLETE-TAIL-LENGTH."
+                               (replacement nil replacement-p) (incomplete :error))
+  "DECODE with ENCODING, PAD, STRICT, REPLACEMENT. INCOMPLETE :ERROR (default)
+   treats a character END cuts short as ill-formed input; :DROP decodes without
+   that tail and returns (values string dropped-octets), see
+   INCOMPLETE-TAIL-LENGTH."
   (check-type incomplete (member :error :drop))
   (let ((options (append (when pad-p (list :pad pad))
-                         (when strict-p (list :strict strict)))))
+                         (when strict-p (list :strict strict))
+                         (when replacement-p (list :replacement replacement)))))
     (if (eq incomplete :drop)
         (%decode-octets-dropping octets encoding options)
         (apply #'decode octets :encoding encoding options))))

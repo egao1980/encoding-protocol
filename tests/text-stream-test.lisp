@@ -221,6 +221,22 @@
       (ok (string= (format nil "a~C" #\Return) (read-line s)))))
   (ok (signals (make-text-stream (octet-stream) :line-end :cr-lf-typo) 'error)))
 
+(deftest text-stream-transcode-error-is-a-stream-error
+  ;; #99: a reader that handles stream errors sees ill-formed input too.
+  (flet ((caught (stream function)
+           (handler-case (progn (funcall function stream) nil)
+             (stream-error (e)
+               (and (typep e 'encoding-transcode-error)
+                    (eq stream (stream-error-stream e))
+                    (text-stream-encoding stream)
+                    (encoding-transcode-error-encoding e))))))
+    (ok (eq :utf-8 (caught (make-text-stream (octet-stream #xff #xfe #x41 #x0a) :encoding :utf-8)
+                           #'read-line)))
+    (ok (eq :shift-jis (caught (make-text-stream (octet-stream #x81) :encoding :shift_jis)
+                               #'read-char)))
+    (ok (eq :ascii (caught (make-text-stream (octet-stream) :encoding :ascii)
+                           (lambda (s) (write-char (code-char #xe9) s)))))))
+
 (deftest text-stream-close-passes-through
   (let* ((binary (octet-stream))
          (s (make-text-stream binary :encoding :iso-8859-1)))
