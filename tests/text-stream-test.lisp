@@ -80,9 +80,9 @@
 
 (deftest text-stream-latin-1-is-octet-transparent
   (let* ((all (loop for i below 256 collect i))
-         (in (make-text-stream (apply #'octet-stream all) :encoding :iso-8859-1))
+         (in (make-text-stream (apply #'octet-stream all) :encoding :iso-8859-1 :line-end :lf))
          (binary (octet-stream))
-         (out (make-text-stream binary :encoding :iso-8859-1)))
+         (out (make-text-stream binary :encoding :iso-8859-1 :line-end :lf)))
     (ok (equal all (loop repeat 256 collect (char-code (read-char in)))))
     (ok (eq :eof (read-char in nil :eof)))
     (write-string (coerce (mapcar #'code-char all) 'string) out)
@@ -91,7 +91,7 @@
 
 (deftest text-stream-write-and-finish-output
   (let* ((binary (octet-stream))
-         (s (make-text-stream binary :encoding :iso-8859-1)))
+         (s (make-text-stream binary :encoding :iso-8859-1 :line-end :lf)))
     (write-string "MAIL FROM:<a@b>" s)
     (write-char #\Return s)
     (terpri s)
@@ -114,6 +114,67 @@
   (let ((s (make-text-stream (octet-stream 97 200 98) :encoding :ascii)))
     (ok (eql #\a (read-char s)))
     (ok (signals (read-char s) 'encoding-transcode-error))))
+
+;;; #119: :REPLACEMENT.
+
+(deftest text-stream-replacement-read
+  (flet ((over (replacement &rest bytes)
+           (make-text-stream (apply #'octet-stream bytes) :encoding :utf-8 :line-end :lf
+                                                          :replacement replacement)))
+    (let ((s (over #\? #x61 #xFF #x62)))
+      (ok (equal '(#\a #\? #\b :eof) (loop repeat 4 collect (read-char s nil :eof))) "READ-CHAR"))
+    (ok (equal "a?b" (read-line (over #\? #x61 #xFF #x62 #x0A))) "READ-LINE")
+    (let ((buffer (make-string 8)))
+      (ok (= 3 (read-sequence buffer (over #\? #x61 #xFF #x62))) "READ-SEQUENCE")
+      (ok (equal "a?b" (subseq buffer 0 3))))
+    (testing "NIL drops"
+      (ok (equal "ab" (read-line (over nil #x61 #xFF #x62 #x0A))))
+      (ok (eql :eof (read-char (over nil #xFF #xC3) nil :eof)) "up to end of input"))
+    (testing "input ending inside a character is one bad unit"
+      (ok (equal "a?" (read-line (over #\? #x61 #xC3)))))
+    (testing "UNREAD-CHAR of a replacement puts its octets back"
+      (let ((s (over #\? #xFF #x62)))
+        (unread-char (read-char s) s)
+        (ok (eql #xFF (read-byte s)))
+        (ok (eql #\b (read-char s)))))
+    (testing "many dropped octets in a row"
+      (let ((bytes (make-array 200000 :element-type '(unsigned-byte 8) :initial-element #xFF)))
+        (ok (eql :eof (read-char (make-text-stream (make-instance 'octet-test-stream :input bytes)
+                                                   :encoding :utf-8 :replacement nil)
+                                 nil :eof)))))
+    (testing "left out: strict"
+      (ok (signals (read-line (make-text-stream (octet-stream #xFF) :encoding :utf-8))
+                   'encoding-transcode-error)))
+    (ok (signals (over "?" #x61) 'type-error) "a character or NIL")))
+
+(deftest text-stream-replacement-read-char-no-hang
+  (let* ((binary (make-instance 'silent-test-stream
+                                :input (make-array 3 :element-type '(unsigned-byte 8)
+                                                     :initial-contents '(#xFF #xFF #x62))))
+         (s (make-text-stream binary :encoding :utf-8 :replacement nil)))
+    (setf (test-ready binary) 2)
+    (ok (null (read-char-no-hang s)) "dropped octets, then nothing there: NIL, no blocking read")
+    (setf (test-ready binary) 3)
+    (ok (eql #\b (read-char-no-hang s)))))
+
+(deftest text-stream-replacement-write
+  (let ((euro (string (code-char #x20AC))))
+    (flet ((sent (string encoding replacement &optional (line-end :lf))
+             (let* ((binary (octet-stream))
+                    (s (make-text-stream binary :encoding encoding :line-end line-end
+                                                :replacement replacement)))
+               (write-string string s)
+               (finish-output s)
+               (written binary))))
+      (ok (equalp (ascii-octets "a?b") (sent (format nil "a~Ab" euro) :iso-8859-1 #\?)))
+      (ok (equalp (ascii-octets "ab") (sent (format nil "a~Ab" euro) :iso-8859-1 nil)) "NIL drops")
+      (ok (equalp (ascii-octets "a?b") (sent (format nil "a~Ab" euro) :shift_jis #\?))
+          "a multi-octet charset")
+      (ok (equalp '(13 10) (sent euro :ascii #\Newline :crlf)) "line ends apply to the replacement")
+      (let ((c (handler-case (sent euro :ascii (code-char #xFFFD))
+                 (encoding-transcode-error (c) c))))
+        (ok (typep c 'encoding-transcode-error) "a replacement the encoding lacks: strict")
+        (ok (search "U+20AC" (princ-to-string c)) "the error names the character written")))))
 
 (deftest text-stream-is-bivalent
   ;; READ-CHAR takes exactly the octets of one character: READ-BYTE then
@@ -183,7 +244,7 @@
          (octets (coerce (encode text :encoding :utf-8) 'list))
          (in (make-text-stream (apply #'octet-stream octets) :encoding :utf-8))
          (binary (octet-stream))
-         (out (make-text-stream binary :encoding :utf-8)))
+         (out (make-text-stream binary :encoding :utf-8 :line-end :lf)))
     (ok (string= (subseq text 0 (1- (length text))) (read-line in)))
     (write-string text out)
     (finish-output out)
