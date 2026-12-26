@@ -15,7 +15,7 @@ For RFC 4648 encodings, both `encode` and `encode-to-octets` accept `:columns` a
 
 If you specialize `encode`, accept the new `:line-break` keyword or use `&allow-other-keys` in your method.
 
-Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.com/egao1980/serdes-protocol) `:base64` `:base64url` `:base32` `:base32hex` `:base16` (`:hex` alias) `:quoted-printable` `:rle` `:html` `:html-attribute`. The core system depends only on Babel (implementation, not a consumer API).
+As [`serdes-protocol`](https://github.com/egao1980/serdes-protocol) formats (`:base64`, `:html` and the rest): load `serdes-protocol/encoding` (0.25.0; it was `encoding-protocol/serdes` here). The core system depends only on Babel (implementation, not a consumer API).
 
 ```lisp
 (asdf:load-system "encoding-protocol")   ; nick stack-encoding
@@ -27,9 +27,6 @@ Load `encoding-protocol/serdes` to register [`serdes-protocol`](https://github.c
 (stack-encoding:decode "Zm9v" :encoding :base64)          ; #(102 111 111)
 (stack-encoding:encode "f" :encoding :base32)             ; "MY======"
 (stack-encoding:encode #(#xff #xef) :encoding :base64url :pad nil) ; "_-8"
-
-(serdes-protocol:encode #(1 2 3) :format :base64)
-(serdes-protocol:decode "AQID" :format :base64)
 
 (encode #(1 1 1 2) :encoding :rle)            ; #(3 1 1 2)
 (rle-runs #(1 1 1 2 2))                       ; ((3 . 1) (2 . 2))
@@ -276,7 +273,7 @@ All are `encoding-error`s:
   (decode "&amp" :encoding :html))                      ; "&", one issue
 ```
 
-Tests: every entry of the WHATWG `entities.json` (2231 of 2231 agree) and the html5lib tokenizer tests `entities`, `numericEntities`, `namedEntities` (4626 of 4626). The data is vendored with its licences (`data/NOTICE`); `tools/gen-entities.py` generates `src/html-entities.lisp`.
+Tests: every entry of the WHATWG `entities.json` (2231 of 2231 agree) and the html5lib tokenizer tests `entities`, `numericEntities`, `namedEntities` (4626 of 4626). The data is vendored with its licences (`data/NOTICE`); `tools/gen-entities.py` generates `src/html-entities.lisp`, `tools/gen-html-test-fixtures.py` the `.sexp` files the tests read.
 
 ## LEB128 (0.16.0)
 

@@ -1,5 +1,5 @@
 (defsystem "encoding-protocol"
-  :version "0.24.0"
+  :version "0.25.0"
   :description "Text (UTF-8 default) + transfer encodings for cl-stack (RFC 4648, QP, RLE, RFC 3986 percent, HPACK Huffman, LEB128, HTML character references)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -96,12 +96,6 @@
   :pathname "src/hpack"
   :components ((:file "qpack")))
 
-(defsystem "encoding-protocol/serdes"
-  :depends-on ("encoding-protocol" "serdes-protocol")
-  :serial t
-  :pathname "src"
-  :components ((:file "serdes")))
-
 (defsystem "encoding-protocol/text-stream"
   :description "A character stream over a binary stream in a text encoding (Gray streams)"
   :depends-on ("encoding-protocol" "trivial-gray-streams" (:version "locale-protocol" "0.2.0"))
@@ -109,16 +103,14 @@
   :components ((:file "text-stream")))
 
 (defsystem "encoding-protocol/tests"
-  :depends-on ("encoding-protocol" "encoding-protocol/cjk" "encoding-protocol/serdes"
+  ;; No system that depends on encoding-protocol (serdes, json, process
+  ;; backends): their integration tests live with them.
+  :depends-on ("encoding-protocol" "encoding-protocol/cjk"
                "encoding-protocol/hpack" "encoding-protocol/qpack" "encoding-protocol/text-stream"
                "trivial-gray-streams"
                (:version "locale-protocol" "0.2.0")
-               "serdes-protocol" "sexp-protocol" "process-protocol" "process-backend-uiop" (:version "rove" "0.15.1")
-               (:version "rove-fixtures" "0.1.2")
-               ;; html-test reads the WHATWG / html5lib JSON corpora; json-backend-jzon
-               ;; 0.3.4 decodes surrogate pairs past plane 1 right (json-protocol#37),
-               ;; as the pair of characters on ABCL (json-protocol#43).
-               "json-protocol" (:version "json-backend-jzon" "0.3.4"))
+               (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -127,7 +119,6 @@
                (:file "charset-test")
                (:file "more-charsets-test")
                (:file "lazy-charsets-test")
-               (:file "serdes-test")
                (:file "hpack-test")
                (:file "qpack-test")
                (:file "utf-8-test")
@@ -151,7 +142,9 @@
                (:static-file "fixtures/base16.sexp")
                (:static-file "fixtures/quoted-printable.sexp")
                (:static-file "fixtures/strict-cjk.sexp")
-               (:static-file "fixtures/replace.sexp"))
+               (:static-file "fixtures/replace.sexp")
+               (:static-file "fixtures/html-entities.sexp")
+               (:static-file "fixtures/html5lib.sexp"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

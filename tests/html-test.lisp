@@ -3,7 +3,7 @@
 ;;; 0.10.0: HTML character references (#29), the WHATWG tokenizer rules,
 ;;; moved here from html-protocol 0.4.0. Corpora: data/entities.json (every
 ;;; entry) and the html5lib tokenizer tests (tests/fixtures/html5lib, see
-;;; data/NOTICE).
+;;; data/NOTICE), read as the .sexp files tools/gen-html-test-fixtures.py makes.
 
 (defun issue-codes (thunk)
   "(values RESULT CODES): THUNK's value and the codes of the parse issues it
@@ -13,18 +13,9 @@ signalled, in order."
                      (lambda (c) (push (html-parse-issue-code c) codes))))
       (values (funcall thunk) (nreverse codes)))))
 
-(defun read-json (name)
-  ;; Octets through DECODE: ABCL 1.9.2's UTF-8 file streams misread a
-  ;; 4-octet sequence.
-  (json-protocol:decode
-   (decode (with-open-file (in (asdf:system-relative-pathname "encoding-protocol" name)
-                               :element-type '(unsigned-byte 8))
-             (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
-               (read-sequence octets in)
-               octets)))))
-
-(defun json-key (table key)
-  (gethash key table))
+(defun fixture-text (text)
+  "A text of the .sexp corpora: a string, or the list of its code points."
+  (if (stringp text) text (cps-string text)))
 
 (deftest-parametrize html-decode-text
     ((input expected codes)
@@ -190,23 +181,15 @@ signalled, in order."
     (ok (string= hostile (decode (encode hostile :encoding :html-attribute)
                                  :encoding :html-attribute)))))
 
-(deftest html-serdes
-  (ok (serdes-protocol:find-backend :html))
-  (ok (serdes-protocol:find-backend :html-attribute))
-  (ok (string= "&lt;b&gt;" (serdes-protocol:encode "<b>" :format :html)))
-  (ok (string= "<b>" (serdes-protocol:decode "&lt;b&gt;" :format :html))))
-
 ;;; Every entry of the WHATWG table.
 
 (deftest whatwg-entities-json
-  (let ((table (read-json "data/entities.json"))
-        (count 0) (bad '()))
-    (maphash
-     (lambda (key entry)
-       (incf count)
-       (let* ((expected (json-key entry "characters"))
-              (points (coerce (json-key entry "codepoints") 'list))
-              (legacy (char/= #\; (char key (1- (length key))))))
+  (let ((count 0) (bad '()))
+    (loop
+      for (key characters points) in (fixture "html-entities")
+      for expected = (fixture-text characters)
+      for legacy = (char/= #\; (char key (1- (length key))))
+      do (incf count)
          (multiple-value-bind (text codes)
              (issue-codes (lambda () (decode-html key)))
            (unless (and (string= expected text)
@@ -220,8 +203,7 @@ signalled, in order."
                             (string= (concatenate 'string key "=")
                                      (decode-html (concatenate 'string key "=")
                                                   :attribute t))))
-             (push key bad)))))
-     table)
+             (push key bad))))
     (ok (= 2231 count))
     (ok (null bad) (format nil "~D of ~D agree; first bad: ~S"
                            (- count (length bad)) count (first bad)))))
@@ -233,48 +215,49 @@ signalled, in order."
 (defun html5lib-case (test)
   "(values INPUT ATTRIBUTE-P EXPECTED CODES) for TEST, or NIL when it is
 neither shape."
-  (let* ((input (json-key test "input"))
-         (output (coerce (json-key test "output") 'list))
-         (codes (loop for e across (or (json-key test "errors") #())
-                      for code = (json-key e "code")
-                      when (search "character-reference" code)
-                        collect (intern (string-upcase code) :keyword))))
-    (cond
-      ((every (lambda (token) (equal "Character" (aref token 0))) output)
-       (values input nil
-               (apply #'concatenate 'string
-                      (mapcar (lambda (token) (aref token 1)) output))
-               codes))
-      ((and (= 1 (length output))
-            (equal "StartTag" (aref (first output) 0))
-            (eql 0 (search "<h a=" input)))
-       (let* ((value (subseq input 5 (1- (length input))))
-              (quoted (and (plusp (length value))
-                           (member (char value 0) '(#\" #\')))))
-         (values (if quoted (subseq value 1 (1- (length value))) value)
-                 t
-                 (json-key (aref (first output) 2) "a")
-                 codes))))))
+  (destructuring-bind (description input output errors) test
+    (declare (ignore description))
+    (let ((input (fixture-text input))
+          (codes (loop for code in errors
+                       when (search "character-reference" code)
+                         collect (intern (string-upcase code) :keyword))))
+      (cond
+        ((every (lambda (token) (equal "Character" (first token))) output)
+         (values input nil
+                 (apply #'concatenate 'string
+                        (mapcar (lambda (token) (fixture-text (second token))) output))
+                 codes))
+        ((and (= 1 (length output))
+              (equal "StartTag" (first (first output)))
+              (eql 0 (search "<h a=" input)))
+         (let* ((value (subseq input 5 (1- (length input))))
+                (quoted (and (plusp (length value))
+                             (member (char value 0) '(#\" #\')))))
+           (values (if quoted (subseq value 1 (1- (length value))) value)
+                   t
+                   (fixture-text
+                    (second (assoc "a" (third (first output)) :test #'equal)))
+                   codes)))))))
 
 (defun check-html5lib (file)
   "→ (values count total bad)."
-  (let ((tests (json-key (read-json file) "tests"))
+  (let ((tests (fixture-entry "html5lib" file))
         (count 0) (bad '()))
-    (loop for test across tests
+    (loop for test in tests
           do (multiple-value-bind (input attribute-p expected codes) (html5lib-case test)
                (when input
                  (incf count)
                  (multiple-value-bind (text issues)
                      (issue-codes (lambda () (decode-html input :attribute attribute-p)))
                    (unless (and (string= expected text) (equal codes issues))
-                     (push (json-key test "description") bad))))))
+                     (push (first test) bad))))))
     (values count (length tests) bad)))
 
 (deftest-parametrize html5lib-tokenizer
     ((file) :ids ("entities" "numeric" "named")
-     ("tests/fixtures/html5lib/entities.test")
-     ("tests/fixtures/html5lib/numericEntities.test")
-     ("tests/fixtures/html5lib/namedEntities.test"))
+     ("entities")
+     ("numericEntities")
+     ("namedEntities"))
   (multiple-value-bind (count total bad) (check-html5lib file)
     (ok (= count total) (format nil "~D of ~D cases have a known shape" count total))
     (ok (null bad) (format nil "~A: ~D of ~D agree; first bad: ~S"

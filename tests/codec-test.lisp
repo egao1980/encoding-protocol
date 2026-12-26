@@ -292,6 +292,11 @@
     (ok (find #\= qp :test #'char=))
     (ok (equalp raw back))))
 
+(deftest encode-to-octets
+  (let ((wire (encode-to-octets (utf8 "f") :encoding :base64)))
+    (ok (equalp (encode "Zg==" :encoding :ascii) wire))
+    (ok (equalp (utf8 "f") (decode-octets wire :encoding :base64)))))
+
 (deftest encode-to-octets-defaults
   ;; The default selects the first codec only (#42).
   (let ((*encoding* :base64)
