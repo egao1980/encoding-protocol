@@ -153,6 +153,9 @@
 (defclass %text-output-stream (text-stream trivial-gray-streams:fundamental-character-output-stream) ())
 (defclass %text-io-stream (%text-input-stream %text-output-stream) ())
 
+(define-condition text-stream-transcode-error (encoding-transcode-error stream-error) ()
+  (:documentation "A transcode error of a text stream: STREAM-ERROR-STREAM is that stream."))
+
 (defun make-text-stream (binary &key encoding line-end)
   "A TEXT-STREAM reading and writing characters in ENCODING over BINARY, a
    stream of (UNSIGNED-BYTE 8). It is an input stream, an output stream or
@@ -260,7 +263,8 @@
    and read the next character). → what STREAM-READ-CHAR returns."
   (let ((encoding (text-stream-encoding s)))
     (restart-case
-        (error 'encoding-transcode-error
+        (error 'text-stream-transcode-error
+               :stream s
                :encoding encoding
                :message (format nil "~A: ~{~2,'0X~^ ~}" problem (coerce octets 'list)))
       (use-value (char)
@@ -604,7 +608,8 @@
   (let ((encoding (text-stream-encoding s))
         (char (and (< code char-code-limit) (code-char code))))
     (restart-case
-        (error 'encoding-transcode-error
+        (error 'text-stream-transcode-error
+               :stream s
                :encoding encoding
                :message (format nil "cannot encode ~@['~C' ~](U+~4,'0X) in ~S"
                                 char code encoding))

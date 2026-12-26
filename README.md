@@ -403,6 +403,8 @@ socket. The core system does not need it.
   arrived can still wait for the rest.
 - Errors: octets that do not decode, input ending inside a character, and a
   character the encoding cannot hold signal `encoding-transcode-error`.
+  Raised by a text stream it is also a `stream-error` with that stream
+  (0.24.0), as Java's `CharacterCodingException` is an `IOException`.
   Characters read are those `decode` gives for the same octets; ill-formed
   input gives one error per U+FFFD of Python's `errors="replace"`, and octets
   that end a bad unit without belonging to it (Shift_JIS `81 20`: the `20`)
