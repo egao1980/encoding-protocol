@@ -72,6 +72,7 @@
   "Octets the RFC 7541 Huffman code takes for SOURCE (octets, or a string read
    as ISO-8859-1) between START and END."
   (let ((end (or end (length source))))
+    (%check-octet-range start end (length source))
     (ceiling (loop for i from start below end
                    sum (cdr (aref +hpack-huffman-codes+ (%octet-at source i))))
              8)))
@@ -86,6 +87,7 @@
          (count 0))
     (declare (type (integer 0 37) count)
              (type (unsigned-byte 40) bits))
+    (%check-octet-range start end (length source))
     (loop for i from start below end
           for (code . length) = (aref +hpack-huffman-codes+ (%octet-at source i))
           do (setf bits (logior (ash bits length) code))
@@ -108,6 +110,7 @@
         (out (or into (%octet-buffer (* 2 (length octets)))))
         (node 0))
     (declare (type fixnum node))
+    (%check-octet-range start end (length octets))
     (flet ((feed (nibble position)
              (let* ((index (+ (* node 16) nibble))
                     (octet (aref +huffman-emit+ index)))

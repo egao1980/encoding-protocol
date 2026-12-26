@@ -45,6 +45,7 @@
    point it stands for; a lone surrogate is its own code."
   (check-type string string)
   (let ((end (or end (length string))))
+    (%check-octet-range start end (length string))
     (loop with i = start
           while (< i end)
           collect (let ((code (char-code (char string i))))

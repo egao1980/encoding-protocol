@@ -93,6 +93,7 @@ Since 0.17.0:
 - `percent-decode-octets` offers `continue` (keep the `%`; a non-ASCII character's UTF-8 octets) and `use-value` (an octet or octet sequence). `:lenient t` takes the `continue` path without signalling; `percent-decode :lenient t` also decodes with U+FFFD.
 - `encode-utf-8` always writes well-formed UTF-8 (a lone surrogate becomes U+FFFD); `utf-8-length` counts its octets.
 - Quoted-printable errors offer `use-value`, and an odd RLE payload `continue` (drop the last octet).
+- A `:start` / `:end` range outside the data signals `type-error` in every function that takes one (0.23.0). An `:end` past the fill pointer of a receive buffer used to read the old octets behind it.
 
 ```lisp
 (percent-decode "100%" :lenient t)                  ; "100%"

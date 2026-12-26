@@ -113,7 +113,7 @@
   (let ((end (or end (length octets)))
         (limit (and bits (ceiling bits 7))))
     (check-type start (integer 0))
-    (check-type end (integer 0))
+    (%check-octet-range 0 end (length octets))
     (if (and limit (<= limit +leb128-fast-octets+))
         (locally (declare (optimize speed) (type fixnum start end)
                           (type %leb128-fast-bits bits))

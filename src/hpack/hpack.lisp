@@ -194,6 +194,7 @@
   (let ((end (or end (length octets)))
         (fields '())
         (seen-field nil))
+    (%check-octet-range start end (length octets))
     (loop with position = start
           while (< position end)
           do (multiple-value-bind (field next)

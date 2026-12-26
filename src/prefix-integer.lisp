@@ -38,6 +38,7 @@
    POSITION is START."
   (declare (type (integer 1 8) prefix-bits)
            (type fixnum start end))
+  (%check-octet-range 0 end (length octets))
   (flet ((fail (message &optional (type 'encoding-decode-error))
            (%decode-error message :type type :source octets :position start)))
     (when (>= start end)
