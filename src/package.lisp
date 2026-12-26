@@ -55,9 +55,6 @@
            #:utf-8-decoder-pending
            #:utf-8-decoder-reset
 
-           #:rfc4648-serdes-backend
-           #:make-rfc4648-serdes-backend
-           #:use-rfc4648-serdes-backend
            #:encoding-unknown-encoding-system
            #:encoding-unknown-encoding-load-error
            #:*auto-load-charsets*

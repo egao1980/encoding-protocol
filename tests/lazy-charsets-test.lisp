@@ -76,31 +76,32 @@
   "Evaluate FORM (a string, read in ENCODING-PROTOCOL) in a fresh SBCL; its
    printed result, or (:CHILD-FAILED exit-code stdout stderr) when it did not
    finish. The program goes through a file: Windows command lines mangle
-   quotes and newlines in --eval arguments."
+   quotes and newlines in --eval arguments. UIOP, not process-protocol: its
+   backend depends on this library."
   #+sbcl
   (let ((file (uiop:tmpize-pathname
                (merge-pathnames "encoding-protocol-child.lisp" (uiop:temporary-directory)))))
     (unwind-protect
-        (progn
-          (with-open-file (out file :direction :output :if-exists :supersede
-                                    :external-format :utf-8)
-            (write-string (child-program form) out))
-          (multiple-value-bind (code stdout stderr)
-              (process-protocol:run
-               (list (uiop:native-namestring sb-ext:*runtime-pathname*)
-                     "--core" (uiop:native-namestring sb-ext:*core-pathname*)
-                     "--noinform" "--non-interactive" "--no-sysinit" "--no-userinit"
-                     "--load" (uiop:native-namestring file))
-               :backend (process-backend-uiop:make-uiop-process-backend)
-               :output :string :error-output :string :timeout 600)
-            (let ((start (search *result-marker* stdout)))
-              (flet ((tail (string) (subseq string (max 0 (- (length string) 2000)))))
-                (if (and (eql code 0) start)
-                    (with-standard-io-syntax
-                        (let ((*read-eval* nil))
-                          (read-from-string stdout t nil
-                                            :start (+ start (length *result-marker*)))))
-                    (list :child-failed code (tail stdout) (tail stderr)))))))
+         (progn
+           (with-open-file (out file :direction :output :if-exists :supersede
+                                     :external-format :utf-8)
+             (write-string (child-program form) out))
+           (multiple-value-bind (stdout stderr code)
+               (sb-ext:with-timeout 600
+                 (uiop:run-program
+                  (list (uiop:native-namestring sb-ext:*runtime-pathname*)
+                        "--core" (uiop:native-namestring sb-ext:*core-pathname*)
+                        "--noinform" "--non-interactive" "--no-sysinit" "--no-userinit"
+                        "--load" (uiop:native-namestring file))
+                  :output :string :error-output :string :ignore-error-status t))
+             (let ((start (search *result-marker* stdout)))
+               (flet ((tail (string) (subseq string (max 0 (- (length string) 2000)))))
+                 (if (and (eql code 0) start)
+                     (with-standard-io-syntax
+                         (let ((*read-eval* nil))
+                           (read-from-string stdout t nil
+                                             :start (+ start (length *result-marker*)))))
+                     (list :child-failed code (tail stdout) (tail stderr)))))))
       (when (probe-file file)
         (delete-file file))))
   #-sbcl
