@@ -80,9 +80,9 @@
 
 (deftest text-stream-latin-1-is-octet-transparent
   (let* ((all (loop for i below 256 collect i))
-         (in (make-text-stream (apply #'octet-stream all) :encoding :iso-8859-1))
+         (in (make-text-stream (apply #'octet-stream all) :encoding :iso-8859-1 :line-end :lf))
          (binary (octet-stream))
-         (out (make-text-stream binary :encoding :iso-8859-1)))
+         (out (make-text-stream binary :encoding :iso-8859-1 :line-end :lf)))
     (ok (equal all (loop repeat 256 collect (char-code (read-char in)))))
     (ok (eq :eof (read-char in nil :eof)))
     (write-string (coerce (mapcar #'code-char all) 'string) out)
@@ -91,7 +91,7 @@
 
 (deftest text-stream-write-and-finish-output
   (let* ((binary (octet-stream))
-         (s (make-text-stream binary :encoding :iso-8859-1)))
+         (s (make-text-stream binary :encoding :iso-8859-1 :line-end :lf)))
     (write-string "MAIL FROM:<a@b>" s)
     (write-char #\Return s)
     (terpri s)
@@ -244,7 +244,7 @@
          (octets (coerce (encode text :encoding :utf-8) 'list))
          (in (make-text-stream (apply #'octet-stream octets) :encoding :utf-8))
          (binary (octet-stream))
-         (out (make-text-stream binary :encoding :utf-8)))
+         (out (make-text-stream binary :encoding :utf-8 :line-end :lf)))
     (ok (string= (subseq text 0 (1- (length text))) (read-line in)))
     (write-string text out)
     (finish-output out)
