@@ -239,6 +239,20 @@ All are `encoding-error`s:
     (encode "café" :encoding :ascii))   ; => #(99 97 102 63)
   ```
 
+### Replacement characters (0.24.0)
+
+`:replacement` on `decode` and `decode-octets` reads past ill-formed octets in any text charset. A character stands for each bad unit, NIL drops it. Left out, decoding is strict, as above.
+
+```lisp
+(decode #(97 #x81 98) :encoding :windows-1252 :replacement +replacement-character+) ; "a", U+FFFD, "b"
+(decode #(97 #x81) :encoding :shift_jis :replacement #\?)                           ; "a?"
+(decode #(97 200 98) :encoding :ascii :replacement nil)                             ; "ab"
+```
+
+- Bad units split as in Python's `errors="replace"`: every row of `tests/fixtures/replace.sexp`, `cjk-replace.sexp` agrees. Java's `REPLACE` gives the same on 10 of 11 named cases; after a high surrogate with no low one, Java also drops the next unit.
+- ISO-2022-JP: a lone double-byte lead before an `ESC` is one bad unit and the `ESC` still switches mode, as in WHATWG. Python loses that switch.
+- A transfer encoding, or `:html`, with `:replacement` signals `encoding-error`.
+
 ## HTML character references (0.10.0)
 
 `decode` with `:encoding :html` reads character references by the WHATWG tokenizer rules: the full named table (2231 names, legacy names without `;` included, longest match first), decimal and hex, C1 controls remapped as windows-1252, out-of-range and surrogates to U+FFFD. `:html-attribute` uses the attribute-value rules: a legacy name followed by `=` or a letter or digit stays as written. `encode` is the escaping counterpart: `& < >` in text, `& " <` in a double-quoted attribute value. `(encode-html s :quotes t)` (0.11.0) also writes `"` and `'` as `&#34;` / `&#39;`: markupsafe's (Jinja's `|e`) output, safe in text and in a quoted attribute. `:quotes :entity` (0.13.0) writes `&quot;` / `&#39;` instead, as mustache/spec and mustache.js do. A numeric reference of any length decodes in linear time (0.13.0).
