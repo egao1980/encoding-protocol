@@ -148,8 +148,6 @@
    → string."
   (check-type decoder utf-8-decoder)
   (multiple-value-bind (v s e) (%simple-octet-range octets start end)
-    (unless (<= 0 s e (length v))
-      (error (quote type-error) :datum (list start end) :expected-type (list (quote integer) 0 (length octets))))
     (%utf-8-decode-into decoder v s e final)))
 
 (defun utf-8-decoder-finish (decoder)
@@ -272,6 +270,7 @@
         (code 0) (needed 0) (seen 0) (lower #x80) (upper #xBF))
     (declare (type fixnum index end) (type (unsigned-byte 21) code)
              (type (integer 0 3) needed seen) (type (unsigned-byte 8) lower upper))
+    (%check-octet-range 0 end (length octets))
     (%with-octets-access (ref octets)
       (loop for i of-type fixnum from index below (min end (+ index 4))
             do (let ((result (%utf-8-step (ref i) code needed seen lower upper)))

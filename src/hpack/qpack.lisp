@@ -20,8 +20,10 @@
   (aref +qpack-static-table+ index))
 
 (defun %append-octets (buffer octets start end)
-  (loop for i from start below (or end (length octets))
-        do (vector-push-extend (aref octets i) buffer))
+  (let ((end (or end (length octets))))
+    (%check-octet-range start end (length octets))
+    (loop for i from start below end
+          do (vector-push-extend (aref octets i) buffer)))
   buffer)
 
 (defun %consume-instructions (buffer reader)
@@ -495,6 +497,7 @@
    signals QPACK-DECOMPRESSION-FAILED."
   (let ((end (or end (length octets)))
         (blocked (slot-value decoder 'blocked)))
+    (%check-octet-range start end (length octets))
     (handler-case
         (%with-field-errors (qpack-decompression-failed)
           (multiple-value-bind (encoded position)

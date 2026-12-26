@@ -58,19 +58,23 @@
   (write-char (schar (%hex-digits nil) (ash octet -4)) stream)
   (write-char (schar (%hex-digits nil) (logand octet #xF)) stream))
 
+(declaim (inline %check-octet-range)) ; per integer on the HPACK and LEB128 paths
+
 (defun %check-octet-range (start end length)
-  "Signal TYPE-ERROR unless 0 <= START <= END <= LENGTH (#87)."
-  (unless (typep end `(integer 0 ,length))
+  "Signal TYPE-ERROR unless 0 <= START <= END <= LENGTH (#87, #104)."
+  (unless (and (integerp end) (<= 0 end length))
     (error 'type-error :datum end :expected-type `(integer 0 ,length)))
-  (unless (typep start `(integer 0 ,end))
+  (unless (and (integerp start) (<= 0 start end))
     (error 'type-error :datum start :expected-type `(integer 0 ,end))))
 
 (defun %simple-octet-range (value start end)
   "VALUE [START, END) as (values simple-octet-vector start end); END NIL is
    the length. VALUE may be any sequence of octets; it is copied only when it
-   is not a simple octet vector. An element that is not an octet signals
-   ENCODING-ENCODE-ERROR."
-  (let ((end (or end (length value))))
+   is not a simple octet vector. A range outside VALUE signals TYPE-ERROR, an
+   element that is not an octet ENCODING-ENCODE-ERROR."
+  (let* ((length (length value))
+         (end (or end length)))
+    (%check-octet-range start end length)
     (if (typep value '%octets)
         (values value start end)
         (let ((v (make-array (- end start) :element-type '(unsigned-byte 8)))

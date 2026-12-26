@@ -153,10 +153,14 @@
 (defclass %text-output-stream (text-stream trivial-gray-streams:fundamental-character-output-stream) ())
 (defclass %text-io-stream (%text-input-stream %text-output-stream) ())
 
-(defun make-text-stream (binary &key (encoding :utf-8) (line-end :lf))
+(defun make-text-stream (binary &key encoding line-end)
   "A TEXT-STREAM reading and writing characters in ENCODING over BINARY, a
    stream of (UNSIGNED-BYTE 8). It is an input stream, an output stream or
    both, as BINARY is.
+
+   ENCODING and LINE-END, left out or NIL, are the current locale's
+   (STACK-LOCALE:LOCALE-PARAMETER :ENCODING and :LINE-END), read when the
+   stream is made. Name both for a wire protocol or a file format.
 
    ENCODING: any name NORMALIZE-ENCODING takes, naming :UTF-8, :UTF-16LE,
    :UTF-16BE, :UTF-32LE, :UTF-32BE, the BOM forms :UTF-16 and :UTF-32, a
@@ -198,6 +202,10 @@
    FINISH-OUTPUT and FORCE-OUTPUT reach BINARY; CLOSE closes BINARY with the
    same :ABORT."
   (check-type binary stream)
+  (unless encoding
+    (setf encoding (stack-locale:locale-parameter :encoding)))
+  (unless line-end
+    (setf line-end (stack-locale:locale-parameter :line-end)))
   (check-type line-end (member :lf :crlf))
   (multiple-value-bind (name family) (%text-stream-encoding encoding)
     (let ((in (input-stream-p binary))

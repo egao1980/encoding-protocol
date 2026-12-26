@@ -151,6 +151,7 @@ and hex. ATTRIBUTE: the attribute-value rules (a legacy name followed by
 HTML-PARSE-ISSUE (not an error: unhandled, decoding goes on)."
   (check-type string string)
   (let ((end (or end (length string))))
+    (%check-octet-range start end (length string))
     (with-output-to-string (out)
       (loop with i = start
             while (< i end)
