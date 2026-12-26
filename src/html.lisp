@@ -137,6 +137,7 @@ NEXT the index after the reference. NIL when no reference starts there: the
 \"&\" is literal text. ATTRIBUTE: the attribute-value rules. Parse errors
 are signalled as HTML-PARSE-ISSUE."
   (check-type string string)
+  (%check-octet-range 0 end (length string)) ; ABCL's CHAR reads past a fill pointer (#117)
   (when (and (< start end) (char= (char string start) #\&) (< (1+ start) end))
     (let ((c (char string (1+ start))))
       (cond ((char= c #\#) (%html-numeric-reference string start end))
