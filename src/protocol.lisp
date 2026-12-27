@@ -331,11 +331,14 @@
    loading failed) with restarts USE-VALUE (another encoding name, normalized
    and checked again) and, when a system defines ENCODING, LOAD-CHARSET-SYSTEM
    (load it and retry)."
-  (values (%call-with-charset-restarts encoding
-                                       (lambda (encoding failure)
-                                         (declare (ignore failure))
-                                         (%babel-encoding-p encoding))
-                                       :force force)))
+  (if (eq encoding :utf-8)
+      ;; always there; the lookup below costs six times a short string's coding
+      encoding
+      (values (%call-with-charset-restarts encoding
+                                           (lambda (encoding failure)
+                                             (declare (ignore failure))
+                                             (%babel-encoding-p encoding))
+                                           :force force))))
 
 (defun %unencodable-index (string encoding)
   "Index of the first character of STRING that ENCODING cannot encode, or NIL."
